@@ -64,7 +64,11 @@ if (( ${#binaries} > 1 )); then
         slices+=("$slice")
     done
     lipo -create "${slices[@]}" -output "$executable"
-    lipo "$executable" -verify_arch arm64 x86_64
+    architectures=$(lipo -archs "$executable")
+    [[ " $architectures " == *' arm64 '* && " $architectures " == *' x86_64 '* ]] || {
+        print -u2 "Expected arm64 and x86_64 slices, got: $architectures"
+        exit 1
+    }
 else
     cp "${binaries[1]}" "$executable"
     relocate "$executable"
