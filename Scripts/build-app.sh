@@ -64,7 +64,7 @@ if (( ${#binaries} > 1 )); then
         slices+=("$slice")
     done
     lipo -create "${slices[@]}" -output "$executable"
-    lipo -verify_arch arm64 x86_64 "$executable"
+    lipo "$executable" -verify_arch arm64 x86_64
 else
     cp "${binaries[1]}" "$executable"
     relocate "$executable"
