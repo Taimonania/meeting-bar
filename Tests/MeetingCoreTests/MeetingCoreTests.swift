@@ -1,0 +1,138 @@
+import Foundation
+import MeetingCore
+
+private let now = Date(timeIntervalSince1970: 1_798_000_000)
+
+private func parsesLocalTimeAndRejectsMissingHour() throws {
+    var berlin = Calendar(identifier: .gregorian)
+    berlin.timeZone = try required(TimeZone(identifier: "Europe/Berlin"))
+    let anchor = try required(ISO8601DateFormatter().date(from: "2027-03-27T10:00:00Z"))
+    let expected = try required(ISO8601DateFormatter().date(from: "2027-03-27T12:30:00Z"))
+    try expect(try MeetingTime.parse("13:30", now: anchor, calendar: berlin) == expected)
+    try expect(try MeetingTime.parse("2027-03-27T13:30:00+01:00", now: anchor, calendar: berlin) == expected)
+    try expectMeetingError { try MeetingTime.parse("morgen 02:15", now: anchor, calendar: berlin) }
+    try expectMeetingError { try MeetingTime.parse("09:00", now: anchor, calendar: berlin) }
+    try expectMeetingError { try MeetingTime.parse("2027-02-31 13:30", now: anchor, calendar: berlin) }
+}
+
+private func resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates() throws {
+    let a = Person(name: "Alice", email: "Alice@example.org")
+    let b = Person(name: "Bob", email: "bob@example.org")
+    let alias = Person(name: "Alice Alias", email: "alice@example.org")
+    let presets = [try Preset(name: "AGS Team", people: [a]),
+                   try Preset(name: "All", people: [alias, b])]
+    try expect(try Preset.resolve(["ags team", "ALL"], in: presets) == [a, b])
+    try expectMeetingError { try Preset.resolve(["missing"], in: presets) }
+}
+
+private func createsTeamsEventAndConfirmsRecording() async throws {
+    let fake = FakeGraph([
+        event, #"{"value":[]}"#, onlineOff, #"{}"#, onlineOn,
+    ])
+    let service = MeetingService(send: { try await fake.send($0) }, now: { now }, pause: { _ in })
+    let draft = MeetingDraft(title: "Test", start: now.addingTimeInterval(3600), duration: 30,
+                             people: [.init(name: "Timo", email: "timo@example.org")])
+    let created = try await service.create(draft)
+    try expect(created.recordAutomatically)
+    try expect(created.eventID == "event-1")
+    let requests = await fake.requests
+    try expect(requests.map(\.method) == ["POST", "GET", "GET", "PATCH", "GET"])
+    try expect(requests[0].path == ["me", "events"])
+    let body = try required(requests[0].body)
+    let posted = try required(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    try expect(posted["onlineMeetingProvider"] as? String == "teamsForBusiness")
+    try expect(posted["isOnlineMeeting"] as? Bool == true)
+    try expect(posted["transactionId"] as? String != nil)
+    try expect((posted["attendees"] as? [[String: Any]])?.count == 1)
+    try expect(requests[1].query.first?.value == "JoinWebUrl eq 'https://teams.microsoft.com/l/meetup-join/test%2Fvalue?x=a+b&y=2'")
+    try expect(try requests[1].url().absoluteString.contains("test%252Fvalue?x%3Da%2Bb%26y%3D2"))
+    try expect(requests[3].path == ["me", "onlineMeetings", "online/id"])
+    try expect(try requests[3].url().absoluteString.hasSuffix("online%2Fid"))
+    try expect(requests[3].body == Data(#"{"recordAutomatically":true}"#.utf8))
+    try expect(requests[4].path == requests[3].path)
+}
+
+private func keepsEventIDOnFailedConfirmationAndSmokeTestDeletes() async throws {
+    let fake = FakeGraph([event, onlineOff, #"{}"#, #"{"id":"online/id","recordAutomatically":false}"#, ""])
+    let service = MeetingService(send: { try await fake.send($0) }, now: { now }, pause: { _ in })
+    do {
+        _ = try await service.smokeTest(organizer: .init(name: "Timo", email: "timo@example.org"))
+        throw TestFailure("Expected unconfirmed recording")
+    } catch let pending as RecordingPending {
+        try expect(pending.eventID == "event-1")
+        try expect(pending.joinURL != nil)
+    }
+    let requests = await fake.requests
+    try expect(requests.last?.method == "DELETE")
+    try expect(requests.last?.path == ["me", "events", "event-1"])
+}
+
+private func scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting() async throws {
+    let upcoming = #"{"id":"event-1","subject":"Outlook meeting","start":{"dateTime":"2027-01-01T10:00:00.0000000","timeZone":"UTC"},"isOrganizer":true,"onlineMeetingProvider":"teamsForBusiness","onlineMeeting":{"joinUrl":"https://teams.microsoft.com/example"}}"#
+    let attendee = upcoming.replacingOccurrences(of: #""isOrganizer":true"#, with: #""isOrganizer":false"#)
+    let fake = FakeGraph([
+        #"{"value":[\#(attendee)],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?skip=1"}"#,
+        #"{"value":[\#(upcoming)]}"#,
+        onlineOff,
+    ])
+    let service = MeetingService(send: { try await fake.send($0) }, now: { now })
+    let scans = try await service.scan()
+    try expect(scans.meetings.map(\.id) == ["event-1"])
+    try expect(scans.unavailable == 0)
+    try expect(await fake.requests.map(\.method) == ["GET", "GET", "GET"])
+    let enable = FakeGraph([upcoming, onlineOff, #"{}"#, onlineOn])
+    let enabled = try await MeetingService(send: { try await enable.send($0) }, now: { now }).enable(eventID: "event-1")
+    try expect(enabled.recordAutomatically)
+    try expect(await enable.requests.map(\.method) == ["GET", "GET", "PATCH", "GET"])
+}
+
+private let event = #"{"id":"event-1","onlineMeeting":{"joinUrl":"https://teams.microsoft.com/l/meetup-join/test%2Fvalue?x=a+b&y=2"}}"#
+private let onlineOff = #"{"value":[{"id":"online/id","recordAutomatically":false}]}"#
+private let onlineOn = #"{"id":"online/id","recordAutomatically":true}"#
+
+private actor FakeGraph {
+    var requests: [GraphRequest] = []
+    private var replies: [Data]
+
+    init(_ replies: [String]) {
+        self.replies = replies.map { Data($0.utf8) }
+    }
+
+    func send(_ request: GraphRequest) throws -> Data {
+        requests.append(request)
+        guard !replies.isEmpty else { throw MeetingError.message("Unexpected Graph request") }
+        return replies.removeFirst()
+    }
+}
+
+@main
+struct MeetingCoreChecks {
+    static func main() async throws {
+        try parsesLocalTimeAndRejectsMissingHour()
+        try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
+        try await createsTeamsEventAndConfirmsRecording()
+        try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
+        try await scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting()
+        print("Five Meeting Core checks passed.")
+    }
+}
+
+private struct TestFailure: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+private func expect(_ condition: Bool, line: Int = #line) throws {
+    guard condition else { throw TestFailure("Expectation failed at line \(line).") }
+}
+
+private func required<T>(_ value: T?, line: Int = #line) throws -> T {
+    guard let value else { throw TestFailure("Expected a value at line \(line).") }
+    return value
+}
+
+private func expectMeetingError(_ work: () throws -> Any, line: Int = #line) throws {
+    do { _ = try work() }
+    catch is MeetingError { return }
+    throw TestFailure("Expected a MeetingError at line \(line).")
+}

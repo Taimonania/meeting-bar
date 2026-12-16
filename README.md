@@ -1,0 +1,100 @@
+# Meeting Bar
+
+Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It creates Teams calendar invitations with automatic recording enabled and shows upcoming meetings you organize where the setting is off.
+
+## Install from a team release
+
+1. Download the Meeting Bar ZIP from [GitHub Releases](https://github.com/Taimonania/meeting-bar/releases/latest) and open it.
+2. Drag **Meeting Bar.app** to **Applications** and open it.
+3. Click the video icon in the menu bar and choose **Sign in with Microsoft**. Use your Microsoft 365 work or school account. If Microsoft asks for administrator approval, see the consent section below.
+4. Save groups under **Invite presets**. To enable recording on an existing meeting, open **Review recordings** and select **Enable recording**. **Dismiss** hides the item locally.
+
+## CLI and MCP
+
+Use the installed app executable after signing in through the menu. It shares the app's account and presets.
+
+```sh
+meeting_bar="/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
+"$meeting_bar" search Michael
+"$meeting_bar" presets
+"$meeting_bar" create --title "AGS sync" --start "tomorrow 13:30" --duration 30 --preset "AGS Team"
+"$meeting_bar" scan
+```
+
+A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify recording after it creates the calendar event, use `enable EVENT_ID` for that event.
+
+For an MCP client with a local stdio server configuration:
+
+```json
+{
+  "mcpServers": {
+    "meeting-bar": {
+      "command": "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+## Microsoft Entra consent
+
+Meeting Bar defaults to a public multitenant app registration for Microsoft 365 work and school accounts. It uses delegated Microsoft Graph permissions: `Calendars.ReadWrite` for calendar invitations and scanning, `OnlineMeetings.ReadWrite` for recording options, and `User.ReadBasic.All` for directory search. Teams and Exchange Online availability and organization policy still apply. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
+
+The bundled app registration has an unverified publisher. Microsoft's risk-based consent policy blocks user consent for most newly registered unverified multitenant apps requesting more than basic sign-in in another tenant. Organizations can also restrict user consent through their own policy. Plan for an administrator to approve Meeting Bar in an external tenant. [Publisher verification and risk-based consent](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview) · [User consent policies](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/configure-user-consent)
+
+### Approve the bundled registration
+
+An authorized administrator can approve the default application (application ID `0af57d11-084a-41d5-b3db-a841cdcf3d96`) in the target tenant. Use [Microsoft's tenant-wide admin consent procedure](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent), or replace `TENANT_ID` in the URL below and open it while signed in as the administrator of that tenant. Review the application and delegated permissions before approving.
+
+```text
+https://login.microsoftonline.com/TENANT_ID/adminconsent?client_id=0af57d11-084a-41d5-b3db-a841cdcf3d96
+```
+
+Users can then retry sign-in. An administrator can restrict access to assigned users in Enterprise applications if required by organization policy.
+
+### Use your organization's own registration
+
+1. In [Entra App registrations](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade), register a new app. For use inside one organization, choose **Accounts in this organizational directory only**.
+2. Open **Authentication → Add a platform → Mobile and desktop applications** and enter `msauth.com.taimonania.meetingbar://auth`.
+3. Under **API permissions**, add the three Microsoft Graph **delegated** permissions listed above. Apply the organization's consent policy. This is a public client and needs no client secret.
+4. Sign out of Meeting Bar and quit it. Create `~/Library/Application Support/Meeting Bar/Entra.json` with the public identifiers from the registration overview.
+
+```json
+{"clientID":"YOUR_APPLICATION_CLIENT_UUID","tenantID":"YOUR_DIRECTORY_TENANT_UUID"}
+```
+
+Reopen Meeting Bar and sign in. The app, CLI and MCP all read the same override. For a multitenant custom registration, omit `tenantID` to allow sign-in from any organization. To restore the bundled default, quit the app, remove the override, and reopen it.
+
+### Publisher verification
+
+The publisher needs a verified Microsoft AI Cloud Partner Program global Partner ID (formerly MPN ID), a configured publisher domain and proof of domain alignment with the Partner Center account. An Application Administrator or Cloud Application Administrator in Entra and an authorized Partner Center administrator are required, with MFA. The verification is submitted on the app's **Branding & properties** page. [Microsoft's publisher verification procedure](https://learn.microsoft.com/en-us/entra/identity-platform/mark-app-as-publisher-verified)
+
+## Build and verify on macOS
+
+```sh
+swift run --disable-keychain --disable-netrc MeetingCoreTests
+./Scripts/build-app.sh
+open -g ".build/Meeting Bar.app"
+```
+
+To test authentication, build with the Developer ID identity and macOS provisioning profile below. From the signed app, sign in with the designated test account. The smoke command creates a single test event using that account as the sole attendee, reads the automatic recording flag back from Graph, then deletes the test event. It also deletes the event if a recording step fails.
+
+```sh
+".build/Meeting Bar.app/Contents/MacOS/MeetingBar" smoke-test test-user@example.org
+```
+
+After the smoke test, create a second test for the designated account only through the menu. Confirm its recording flag through Graph. Create an Outlook or Notion Calendar test meeting using built-in Teams conferencing, again with only the designated account. Scan, enable and confirm the flag through Graph. Remove both events. Exercise the signed-in CLI and MCP with scan/search and use the same test-account-only restriction for any additional invitations. Reopen the app once to check silent sign-in and the shared Keychain cache.
+
+## Sign and release
+
+- Use the personal Developer ID Application identity used for Desk Layouter and its `DeskLayouterNotary` Keychain profile, or set `NOTARY_KEYCHAIN_PROFILE`.
+- In [Apple Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list), register the macOS explicit identifier `com.taimonania.meetingbar`. In [Profiles](https://developer.apple.com/account/resources/profiles/list), generate the matching **Developer ID** profile for the signing certificate. The Keychain entitlement must authorize the app's prefixed identifier, typically through the team wildcard. Set `MACOS_PROVISIONING_PROFILE` to the downloaded profile path.
+- After resolving dependencies, generate the app's Sparkle signing key once with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account meeting-bar`. The private key stays in the signing Mac's Keychain.
+
+```sh
+DEVELOPER_ID_APPLICATION="Developer ID Application: …" \
+MACOS_PROVISIONING_PROFILE="/path/to/MeetingBar.provisionprofile" \
+./Scripts/release.sh
+```
+
+The release script builds a universal app, signs it inside-out, submits it to Apple, staples the accepted ticket, and makes a signed Sparkle appcast and installation ZIP under `.build/releases/<version>/publish/`. It defaults to the latest GitHub Release for the appcast and the versioned release URL for the ZIP. Attach both assets to a draft release tagged `v<version>` before publishing. Retain prior versioned downloads and increment both bundle version fields for each release. Test a Sparkle update between signed builds.
