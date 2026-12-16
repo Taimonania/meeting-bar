@@ -66,11 +66,14 @@ private struct MenuPanel: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
 
-                switch page {
-                case .create: CreatePanel(model: model)
-                case .scanner: ScannerPanel(model: model)
-                case .presets: PresetsPanel(model: model)
+                Group {
+                    switch page {
+                    case .create: CreatePanel(model: model)
+                    case .scanner: ScannerPanel(model: model)
+                    case .presets: PresetsPanel(model: model)
+                    }
                 }
+                .id(model.accountGeneration)
             } else {
                 Button("Sign in with Microsoft") { Task { await model.signIn() } }
                     .buttonStyle(.borderedProminent)

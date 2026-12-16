@@ -15,6 +15,7 @@ final class MenuModel {
     var pending: RecordingPending?
     var busy = false
     var scanning = false
+    private(set) var accountGeneration = 0
     private var auth: Authentication?
 
     init() {
@@ -42,6 +43,7 @@ final class MenuModel {
         await action {
             if auth == nil { auth = try Authentication() }
             try await auth?.signIn(from: NSApp.keyWindow)
+            resetAccountState()
             username = auth?.username
             guard username != nil else { throw MeetingError.message("The Microsoft account could not be read from Keychain.") }
             await loadPresets()
@@ -53,13 +55,19 @@ final class MenuModel {
         await action {
             try auth?.signOut()
             username = nil
-            presets = []
-            meetings = []
-            unavailable = 0
-            scanError = nil
-            created = nil
-            pending = nil
+            resetAccountState()
         }
+    }
+
+    private func resetAccountState() {
+        accountGeneration += 1
+        presets = []
+        meetings = []
+        unavailable = 0
+        scanError = nil
+        created = nil
+        pending = nil
+        scanning = false
     }
 
     func search(_ query: String) async throws -> [Person] {
@@ -100,25 +108,31 @@ final class MenuModel {
     }
 
     func scan() async {
-        guard let current = username, !scanning else { return }
+        guard username != nil, !scanning else { return }
+        let current = accountGeneration
         scanning = true
-        defer { scanning = false }
+        defer { if current == accountGeneration { scanning = false } }
         do {
             let result = try await session().scan()
-            guard current == username else { return }
+            guard current == accountGeneration else { return }
             meetings = result.meetings
             unavailable = result.unavailable
             scanError = nil
         } catch {
-            guard current == username else { return }
+            guard current == accountGeneration else { return }
             scanError = Authentication.message(error)
         }
     }
 
     private func loadPresets() async {
         guard username != nil else { return }
-        do { presets = try await session().store.presets() }
-        catch { notice = Authentication.message(error) }
+        let current = accountGeneration
+        do {
+            let values = try await session().store.presets()
+            if current == accountGeneration { presets = values }
+        } catch {
+            if current == accountGeneration { notice = Authentication.message(error) }
+        }
     }
 
     func savePreset(_ preset: Preset, replacing id: String?) async {
