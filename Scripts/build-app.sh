@@ -11,7 +11,8 @@ trap 'rm -rf "$stage"' EXIT
 typeset -a binaries
 if [[ ${UNIVERSAL:-0} == 1 ]]; then
     for arch in arm64 x86_64; do
-        build_flags=(--configuration "$configuration" --triple "$arch-apple-macosx14.0")
+        build_flags=(--configuration "$configuration" --triple "$arch-apple-macosx14.0"
+                     --scratch-path "$root/.build/universal/$arch")
         swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product MeetingBar >&2
         directory=$(swift build --disable-keychain --disable-netrc "${build_flags[@]}" --show-bin-path)
         binaries+=("$directory/MeetingBar")
@@ -26,24 +27,49 @@ staged_app="$stage/Meeting Bar.app"
 contents="$staged_app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
 executable="$contents/MacOS/MeetingBar"
-if (( ${#binaries} > 1 )); then
-    lipo -create "${binaries[@]}" -output "$executable"
-else
-    cp "${binaries[1]}" "$executable"
-fi
-chmod +x "$executable"
 for framework in MSAL Sparkle; do
     ditto "$directory/$framework.framework" "$contents/Frameworks/$framework.framework"
 done
 
-# Use a bundle-relative runtime path so the app also works from Applications.
-while IFS= read -r rpath; do
-    [[ "$rpath" == @executable_path/../Frameworks ]] || install_name_tool -delete_rpath "$rpath" "$executable"
-done < <(otool -arch "$(lipo -archs "$executable" | awk '{ print $1 }')" -l "$executable" |
-    awk '$2 == "LC_RPATH" { found = 1; next } found && $1 == "path" { print $2; found = 0 }')
-if ! otool -l "$executable" | grep -q 'path @executable_path/../Frameworks '; then
-    install_name_tool -add_rpath '@executable_path/../Frameworks' "$executable"
+# Replace build-machine framework paths before combining architecture slices.
+relocate() {
+    local binary=$1 rpath
+    local bundle_rpath='@executable_path/../Frameworks'
+    local has_bundle_rpath=0
+    while IFS= read -r rpath; do
+        if [[ "$rpath" == "$bundle_rpath" ]]; then
+            has_bundle_rpath=1
+        else
+            install_name_tool -delete_rpath "$rpath" "$binary"
+        fi
+    done < <(otool -l "$binary" | awk '
+        $2 == "LC_RPATH" { found = 1; next }
+        found && $1 == "path" {
+            sub(/^[[:space:]]*path /, "")
+            sub(/ \(offset [0-9]+\)$/, "")
+            print
+            found = 0
+        }')
+    if (( ! has_bundle_rpath )); then
+        install_name_tool -add_rpath "$bundle_rpath" "$binary"
+    fi
+}
+
+if (( ${#binaries} > 1 )); then
+    typeset -a slices
+    for binary in "${binaries[@]}"; do
+        slice="$stage/MeetingBar-${#slices}"
+        cp "$binary" "$slice"
+        relocate "$slice"
+        slices+=("$slice")
+    done
+    lipo -create "${slices[@]}" -output "$executable"
+    lipo -verify_arch arm64 x86_64 "$executable"
+else
+    cp "${binaries[1]}" "$executable"
+    relocate "$executable"
 fi
+chmod +x "$executable"
 
 plist="$contents/Info.plist"
 cp App/Info.plist "$plist"
