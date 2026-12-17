@@ -132,6 +132,8 @@ private struct CreatePanel: View {
     @State private var start = Date.now.addingTimeInterval(1_800)
     @State private var duration = 30
     @State private var selection = PeopleSelection()
+    @State private var recordingMode = RecordingMode.videoAndTranscript
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -154,13 +156,32 @@ private struct CreatePanel: View {
             .help(model.presets.isEmpty ? "Save a preset in Invite presets first." : "Add the people from an invite preset.")
             .fixedSize()
             PeoplePicker(model: model, selection: $selection)
+            HStack(spacing: 16) {
+                Toggle("Video aufzeichnen", isOn: Binding(
+                    get: { recordingMode != .off },
+                    set: { recordingMode = $0 ? .videoOnly : .off }
+                ))
+                Toggle("Transkript aufzeichnen", isOn: Binding(
+                    get: { recordingMode == .videoAndTranscript },
+                    set: { recordingMode = $0 ? .videoAndTranscript : .videoOnly }
+                ))
+                .disabled(recordingMode == .off)
+            }
+            .toggleStyle(.checkbox)
+            if recordingMode == .off {
+                Text("Für die automatische Transkription muss die Videoaufzeichnung aktiviert sein.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             HStack {
                 let attendees = selection.people
                 Text(attendees.isEmpty ? "Only you" : "\(attendees.count) \(attendees.count == 1 ? "attendee" : "attendees")")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Create Teams meeting") {
-                    let draft = MeetingDraft(title: title, start: start, duration: duration, people: attendees)
+                    let draft = MeetingDraft(title: title, start: start, duration: duration, people: attendees,
+                                             recordingMode: recordingMode)
                     Task {
                         await model.create(draft)
                         if model.created != nil || model.pending != nil {
@@ -174,7 +195,7 @@ private struct CreatePanel: View {
             }
             if let pending = model.pending {
                 VStack(alignment: .leading) {
-                    Text("Meeting created. Recording still needs confirmation.")
+                    Text("Meeting created. Recording settings still need confirmation.")
                     HStack {
                         Button("Retry recording") { Task { await model.retryRecording() } }
                             .disabled(model.busy)
@@ -186,7 +207,14 @@ private struct CreatePanel: View {
             }
             if let result = model.created {
                 HStack {
-                    Label("Recording enabled", systemImage: "checkmark.circle")
+                    switch result.recordingMode {
+                    case .videoAndTranscript:
+                        Label("Recording and transcription enabled", systemImage: "checkmark.circle")
+                    case .videoOnly:
+                        Label("Video recording enabled", systemImage: "checkmark.circle")
+                    case .off:
+                        Label("Automatic recording off", systemImage: "checkmark.circle")
+                    }
                     Spacer()
                     Link("Open Teams", destination: result.joinURL)
                     Button("Copy link") {
