@@ -42,7 +42,7 @@ final class MenuModel {
     func signIn() async {
         await action {
             if auth == nil { auth = try Authentication() }
-            try await auth?.signIn(from: NSApp.keyWindow)
+            try await auth?.signIn()
             resetAccountState()
             username = auth?.username
             guard username != nil else { throw MeetingError.message("The Microsoft account could not be read from Keychain.") }

@@ -1,6 +1,10 @@
 import AppKit
 import MeetingCore
 @preconcurrency import MSAL
+import SwiftUI
+#if DEBUG
+import OSLog
+#endif
 
 @MainActor
 final class Authentication {
@@ -32,6 +36,9 @@ final class Authentication {
     private static let scopes = ["Calendars.ReadWrite", "OnlineMeetings.ReadWrite", "User.ReadBasic.All"]
 
     init() throws {
+        #if DEBUG
+        _ = Self.configureDiagnostics
+        #endif
         configuration = try Configuration.load()
         authority = try Self.authority(for: configuration.tenantID)
         let config = MSALPublicClientApplicationConfig(clientId: configuration.clientID.uuidString.lowercased(),
@@ -39,6 +46,21 @@ final class Authentication {
         config.cacheConfig.keychainSharingGroup = "com.taimonania.meetingbar"
         app = try MSALPublicClientApplication(configuration: config)
     }
+
+    #if DEBUG
+    private static let diagnosticLog = Logger(subsystem: "com.taimonania.meetingbar", category: "MicrosoftSignIn")
+
+    private static let configureDiagnostics: Void = {
+        guard UserDefaults.standard.bool(forKey: "MeetingBarMSALDiagnostics") else { return }
+        let logger = diagnosticLog
+        let config = MSALGlobalConfig.loggerConfig
+        config.logLevel = .verbose
+        config.setLogCallback { _, message, containsPII in
+            guard !containsPII, let message else { return }
+            logger.debug("\(message, privacy: .public)")
+        }
+    }()
+    #endif
 
     private static func authority(for tenantID: UUID?) throws -> MSALAADAuthority {
         let directory = tenantID?.uuidString.lowercased() ?? "organizations"
@@ -71,8 +93,21 @@ final class Authentication {
         return "Microsoft sign-in failed (MSAL \(value.code)\(details.isEmpty ? "" : ", " + details)). Check the sign-in or consent prompt."
     }
 
-    func signIn(from window: NSWindow?) async throws {
-        let controller = window?.contentViewController ?? NSViewController()
+    func signIn() async throws {
+        let controller = NSHostingController(rootView:
+            Text("Complete sign-in in the Microsoft window.").padding(24)
+        )
+        let window = NSWindow(contentViewController: controller)
+        window.title = "Sign in to Meeting Bar"
+        window.styleMask = [.titled]
+        window.isReleasedWhenClosed = false
+        window.center()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        // MSAL and the Enterprise SSO extension use this window as their presentation anchor.
+        defer { window.close() }
+        await Task.yield()
+
         let web = MSALWebviewParameters(authPresentationViewController: controller)
         let parameters = MSALInteractiveTokenParameters(scopes: Self.scopes, webviewParameters: web)
         parameters.promptType = .selectAccount
