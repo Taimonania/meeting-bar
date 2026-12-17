@@ -5,6 +5,7 @@ import SwiftUI
 struct PeoplePicker: View {
     let model: MenuModel
     @Binding var selection: PeopleSelection
+    let accessibilityScope: String
     @State private var query = ""
     @State private var matches: [Person] = []
     @State private var matchedTerm: String?
@@ -14,15 +15,17 @@ struct PeoplePicker: View {
         VStack(alignment: .leading, spacing: 6) {
             let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
             HStack {
-                PeopleSearchField(query: $query, submit: submit, removeLast: { selection.removeLast() })
+                PeopleSearchField(query: $query, identifier: "\(accessibilityScope).search", submit: submit,
+                                  removeLast: { selection.removeLast() })
                 if Person.isAddress(term) {
                     Button("Add email") { add(.init(name: term, email: term)) }
+                        .accessibilityIdentifier("\(accessibilityScope).add-email")
                 }
             }
             if !selection.chips.isEmpty {
                 ChipFlow {
                     ForEach(selection.chips) { chip in
-                        InviteChipView(chip: chip) { selection.remove(chip) }
+                        InviteChipView(chip: chip, accessibilityScope: accessibilityScope) { selection.remove(chip) }
                     }
                 }
             }
@@ -36,7 +39,9 @@ struct PeoplePicker: View {
                                     Text(person.name)
                                     Text(person.email).font(.caption).foregroundStyle(.secondary)
                                 }
-                            }.buttonStyle(.plain)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("\(accessibilityScope).result.\(person.id)")
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 115)
@@ -79,6 +84,7 @@ struct PeoplePicker: View {
 
 private struct PeopleSearchField: NSViewRepresentable {
     @Binding var query: String
+    let identifier: String
     let submit: (String) -> Void
     let removeLast: () -> Bool
 
@@ -86,6 +92,7 @@ private struct PeopleSearchField: NSViewRepresentable {
         let field = NSTextField(string: query)
         field.placeholderString = "Find people or enter an email"
         field.setAccessibilityLabel("Find people or enter an email")
+        field.setAccessibilityIdentifier(identifier)
         field.usesSingleLineMode = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -132,6 +139,7 @@ private struct PeopleSearchField: NSViewRepresentable {
 
 private struct InviteChipView: View {
     let chip: InviteChip
+    let accessibilityScope: String
     let remove: () -> Void
 
     private var name: String {
@@ -159,6 +167,7 @@ private struct InviteChipView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(removalLabel)
+            .accessibilityIdentifier("\(accessibilityScope).remove.\(chipKey)")
             .help(removalLabel)
             .fixedSize()
         }
@@ -167,6 +176,13 @@ private struct InviteChipView: View {
         .padding(.trailing, 5)
         .padding(.vertical, 3)
         .background(fill, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var chipKey: String {
+        switch chip {
+        case .person(let person): "person.\(person.id)"
+        case .preset(let preset): "preset.\(preset.id)"
+        }
     }
 
     private var removalLabel: String {

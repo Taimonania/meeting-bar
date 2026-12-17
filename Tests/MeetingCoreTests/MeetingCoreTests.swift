@@ -143,19 +143,18 @@ private func createsTeamsEventAndConfirmsRecording() async throws {
 }
 
 private func mapsRecordingModesAndChecksGraphReadBack() async throws {
-    try expect(try RecordingMode(video: true, transcript: true) == .videoAndTranscript)
-    try expect(try RecordingMode(video: true, transcript: false) == .videoOnly)
-    try expect(try RecordingMode(video: false, transcript: false) == .off)
-    try expectMeetingError { try RecordingMode(video: false, transcript: true) }
+    try expect(RecordingMode(automatic: nil) == .videoAndTranscript)
+    try expect(RecordingMode(automatic: false, legacyVideo: true, legacyTranscript: true) == .off)
+    try expect(RecordingMode(automatic: true, legacyVideo: false, legacyTranscript: false) == .videoAndTranscript)
+    try expect(RecordingMode(automatic: nil, legacyVideo: true, legacyTranscript: false) == .off)
+    try expect(RecordingMode(automatic: nil, legacyVideo: false, legacyTranscript: true) == .off)
+    try expect(RecordingMode(automatic: nil, legacyVideo: true, legacyTranscript: true) == .videoAndTranscript)
 
-    let videoOnly = #"{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":false}"#
     let initiallyOn = #"{"value":[{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":true}]}"#
     for (mode, initial, confirmed, expectedPatch) in [
-        (RecordingMode.videoOnly, onlineOff, videoOnly,
-         ["recordAutomatically": true, "allowRecording": true, "allowTranscription": false]),
         (RecordingMode.off, initiallyOn,
          #"{"id":"online/id","recordAutomatically":false,"allowRecording":true,"allowTranscription":true}"#,
-         ["recordAutomatically": false]),
+         ["recordAutomatically": false, "allowRecording": true, "allowTranscription": true]),
     ] {
         let fake = FakeGraph([event, initial, #"{}"#, confirmed])
         let service = MeetingService(send: { try await fake.send($0) }, now: { now })
@@ -170,15 +169,16 @@ private func mapsRecordingModesAndChecksGraphReadBack() async throws {
         try expect(patch == expectedPatch)
     }
 
-    let fake = FakeGraph([event, onlineOff, #"{}"#, onlineOn])
+    let denied = #"{"id":"online/id","recordAutomatically":false,"allowRecording":true,"allowTranscription":false}"#
+    let fake = FakeGraph([event, initiallyOn, #"{}"#, denied])
     let service = MeetingService(send: { try await fake.send($0) }, now: { now })
     let draft = MeetingDraft(title: "Test", start: now.addingTimeInterval(3600), duration: 30,
-                             people: [], recordingMode: .videoOnly)
+                             people: [], recordingMode: .off)
     do {
         _ = try await service.create(draft)
         throw TestFailure("Expected mismatched transcription settings to remain pending")
     } catch let pending as RecordingPending {
-        try expect(pending.recordingMode == .videoOnly)
+        try expect(pending.recordingMode == .off)
     }
 }
 

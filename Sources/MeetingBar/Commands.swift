@@ -7,6 +7,15 @@ struct MeetingBarEntry {
     @MainActor
     static func main() {
         let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+        if arguments.first == "--ui-test" {
+            do {
+                try MeetingBarApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
         guard !arguments.isEmpty else {
             MeetingBarApp.main()
             return
@@ -28,13 +37,14 @@ struct MeetingBarEntry {
 enum Commands {
     static let help = """
     Meeting Bar
-      create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-video true|false] [--record-transcript true|false]
+      create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-automatically true|false]
       search NAME
       presets
       mcp
       smoke-test EXPECTED_SIGN_IN_EMAIL
     TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
-    Both recording flags default to true. For automatic capture off, set both flags to false.
+    Automatic recording and transcription default to on. Use --record-automatically false to opt out.
+    Legacy --record-video and --record-transcript options are accepted in v0.1.4. Either false opts out.
     Sign in from the Meeting Bar menu before making Graph calls.
     """
 
@@ -78,7 +88,7 @@ enum Commands {
         var values: [String: [String]] = [:]
         for index in stride(from: 0, to: args.count, by: 2) {
             let option = args[index]
-            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-video", "--record-transcript"].contains(option),
+            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-automatically", "--record-video", "--record-transcript"].contains(option),
                   !args[index + 1].hasPrefix("--") else {
                 throw MeetingError.message(help)
             }
@@ -92,6 +102,7 @@ enum Commands {
         }
         return CreateInput(title: titles[0], start: starts[0], duration: minutes,
                            attendees: values["--attendee"], presets: values["--preset"],
+                           recordAutomatically: try recordingFlag("--record-automatically", in: values),
                            recordVideo: try recordingFlag("--record-video", in: values),
                            recordTranscript: try recordingFlag("--record-transcript", in: values))
     }

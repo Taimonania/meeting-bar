@@ -255,14 +255,11 @@ private struct Event: Decodable {
 
 private struct RecordingSettings: Encodable {
     let recordAutomatically: Bool
-    let allowRecording: Bool?
-    let allowTranscription: Bool?
+    let allowRecording = true
+    let allowTranscription = true
 
     init(mode: RecordingMode) {
         recordAutomatically = mode != .off
-        // Turning off automatic capture leaves the meeting's manual permissions in place.
-        allowRecording = mode == .off ? nil : true
-        allowTranscription = mode == .off ? nil : mode == .videoAndTranscript
     }
 }
 
@@ -274,8 +271,8 @@ private struct OnlineMeeting: Decodable {
 
     func matches(_ settings: RecordingSettings) -> Bool {
         recordAutomatically == settings.recordAutomatically &&
-            (settings.allowRecording == nil || allowRecording == settings.allowRecording) &&
-            (settings.allowTranscription == nil || allowTranscription == settings.allowTranscription)
+            allowRecording == settings.allowRecording &&
+            allowTranscription == settings.allowTranscription
     }
 }
 

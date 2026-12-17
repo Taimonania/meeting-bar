@@ -9,7 +9,7 @@ Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It crea
 3. Click the video icon in the menu bar and choose **Sign in with Microsoft**. Use your Microsoft 365 work or school account. If Microsoft asks for administrator approval, see the consent section below.
 4. Save groups under **Invite presets**. In **New meeting**, use **Add preset** or search for individual attendees. Remove entries with ×. In the people field, press Return to add the first match or a typed email. Press Delete with an empty field to remove the last chip.
 
-In **New meeting**, **Video aufzeichnen** and **Transkript aufzeichnen** are checked by default. Uncheck the transcript to record video only. Uncheck video to turn off automatic capture. Microsoft Graph does not expose a documented automatic transcript-only setting. With automatic capture off, existing manual permissions are preserved.
+In **New meeting**, **Automatisch aufzeichnen & transkribieren** is checked by default. Teams starts transcription with recording when your organization's policy allows it. Either setting leaves manual recording and transcription enabled at the meeting level.
 
 ## CLI and MCP
 
@@ -20,12 +20,12 @@ meeting_bar="/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
 "$meeting_bar" search Michael
 "$meeting_bar" presets
 "$meeting_bar" create --title "AGS sync" --start "tomorrow 13:30" --duration 30 --preset "AGS Team"
-"$meeting_bar" create --title "No automatic capture" --start "tomorrow 14:30" --record-video false --record-transcript false
+"$meeting_bar" create --title "No automatic capture" --start "tomorrow 14:30" --record-automatically false
 ```
 
 A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify the recording settings after it creates the calendar event, the command returns the event ID. Avoid repeating the create command because the calendar event already exists.
 
-The CLI flags `--record-video` and `--record-transcript` accept `true` or `false`. The MCP `create_meeting` tool uses the Boolean parameters `record_video` and `record_transcript`. Both default to `true`. Set only the transcript option to `false` for video-only recording, or set both to `false` for automatic capture off.
+The CLI uses `--record-automatically true|false` and MCP `create_meeting` uses the Boolean `record_automatically`. The default is `true`. For v0.1.4, the legacy CLI flags `--record-video` and `--record-transcript` and MCP parameters `record_video` and `record_transcript` are still accepted. When the new option is omitted, either legacy `false` value opts out of automatic capture.
 
 For an MCP client with a local stdio server configuration:
 
@@ -110,3 +110,7 @@ MACOS_PROVISIONING_PROFILE="/path/to/MeetingBar.provisionprofile" \
 ```
 
 The release script builds a universal app, signs it inside-out, submits it to Apple, staples the accepted ticket, and makes a signed Sparkle appcast and installation ZIP under `.build/releases/<version>/publish/`. It defaults to the latest GitHub Release for the appcast and the versioned release URL for the ZIP. Attach both assets to a draft release tagged `v<version>` before publishing. Retain prior versioned downloads and increment both bundle version fields for each release. Test a Sparkle update between signed builds.
+
+## Fixture UI check
+
+Run `Scripts/ui-check.sh` on nelf from the checkout you want to test. Add `--pr NUMBER` to publish the screenshots. The script builds an ad-hoc fixture app with a temporary preset store and fake Microsoft Graph responses. It uses Peekaboo's Accessibility bridge when available and always renders screenshots inside Meeting Bar. See the [verification skill](.agents/skills/meeting-bar-ui-check/SKILL.md) for the checks and permissions.

@@ -94,17 +94,11 @@ public struct PeopleSelection: Sendable {
 
 public enum RecordingMode: String, Codable, Sendable {
     case videoAndTranscript
-    case videoOnly
     case off
 
-    public init(video: Bool, transcript: Bool) throws {
-        switch (video, transcript) {
-        case (true, true): self = .videoAndTranscript
-        case (true, false): self = .videoOnly
-        case (false, false): self = .off
-        case (false, true):
-            throw MeetingError.message("Automatic transcription requires video recording.")
-        }
+    public init(automatic: Bool?, legacyVideo: Bool? = nil, legacyTranscript: Bool? = nil) {
+        let enabled = automatic ?? (legacyVideo != false && legacyTranscript != false)
+        self = enabled ? .videoAndTranscript : .off
     }
 }
 
