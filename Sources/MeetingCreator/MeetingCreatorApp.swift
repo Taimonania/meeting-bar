@@ -4,7 +4,7 @@ import Sparkle
 import SwiftUI
 
 @MainActor
-final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model: MenuModel
     private let testOptions: UITestOptions?
     private let fixture: UITestFixture?
@@ -20,16 +20,16 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     static func main() {
-        let delegate = MeetingBarApp(testOptions: nil, fixture: nil)
+        let delegate = MeetingCreatorApp(testOptions: nil, fixture: nil)
         run(delegate)
     }
 
     static func main(testOptions: UITestOptions) throws {
-        let delegate = MeetingBarApp(testOptions: testOptions, fixture: try UITestFixture())
+        let delegate = MeetingCreatorApp(testOptions: testOptions, fixture: try UITestFixture())
         run(delegate)
     }
 
-    private static func run(_ delegate: MeetingBarApp) {
+    private static func run(_ delegate: MeetingCreatorApp) {
         let app = NSApplication.shared
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -40,7 +40,7 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             do {
                 try LocalStore.removeLegacyDismissals()
             } catch {
-                NSLog("Could not remove legacy Meeting Bar data: %@", error.localizedDescription)
+                NSLog("Could not remove legacy MeetingCreator data: %@", error.localizedDescription)
             }
             if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
                 updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -85,10 +85,10 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = size
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if testOptions == nil { statusItem.autosaveName = "MeetingBar" }
+        if testOptions == nil { statusItem.autosaveName = "MeetingCreator" }
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
-        statusItem.button?.image = NSImage(systemSymbolName: "video", accessibilityDescription: "Meeting Bar")
+        statusItem.button?.image = NSImage(systemSymbolName: "video", accessibilityDescription: "MeetingCreator")
         statusItem.button?.setAccessibilityIdentifier("app.status")
 
         if testOptions != nil {
@@ -155,7 +155,7 @@ private struct MenuPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("Meeting Bar", systemImage: "video")
+                Label("MeetingCreator", systemImage: "video")
                     .font(.headline)
                 Spacer()
                 Menu {
@@ -171,11 +171,11 @@ private struct MenuPanel: View {
                         Button("Check for Updates…") { updater.checkForUpdates(nil) }
                             .accessibilityIdentifier("settings.check-for-updates")
                     }
-                    Button("Quit Meeting Bar") { NSApp.terminate(nil) }
+                    Button("Quit MeetingCreator") { NSApp.terminate(nil) }
                         .keyboardShortcut("q")
                         .accessibilityIdentifier("settings.quit")
                 } label: {
-                    Image(systemName: "gearshape").accessibilityLabel("Meeting Bar options")
+                    Image(systemName: "gearshape").accessibilityLabel("MeetingCreator options")
                 }
                 .accessibilityIdentifier("settings.open")
                 .fixedSize()

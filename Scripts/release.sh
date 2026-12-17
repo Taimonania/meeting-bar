@@ -3,16 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 : "${DEVELOPER_ID_APPLICATION:?Set the Desk Layouter Developer ID Application signing identity.}"
-: "${MACOS_PROVISIONING_PROFILE:?Set the Meeting Bar Developer ID provisioning profile path.}"
+: "${MACOS_PROVISIONING_PROFILE:?Set the MeetingCreator Developer ID provisioning profile path.}"
 version=$(plutil -extract CFBundleShortVersionString raw App/Info.plist)
-release_base=https://github.com/Taimonania/meeting-bar/releases
-export SPARKLE_FEED_URL=${SPARKLE_FEED_URL:-"$release_base/latest/download/appcast.xml"}
+release_base=https://github.com/Taimonania/meeting-creator/releases
+export SPARKLE_FEED_URL=${SPARKLE_FEED_URL:-"https://raw.githubusercontent.com/Taimonania/meeting-creator/update-feed/appcast.xml"}
 RELEASE_URL_PREFIX=${RELEASE_URL_PREFIX:-"$release_base/download/v$version/"}
 [[ "$SPARKLE_FEED_URL" == https://*/appcast.xml && "$RELEASE_URL_PREFIX" == https://* ]] || {
     print -u2 'Use HTTPS for the download directory and the appcast.xml URL.'
     exit 1
 }
-[[ -f ${ENTRA_CONFIG:-App/Entra.default.json} ]] || { print -u2 'Missing Meeting Bar Entra configuration.'; exit 1; }
+[[ -f ${ENTRA_CONFIG:-App/Entra.default.json} ]] || { print -u2 'Missing MeetingCreator Entra configuration.'; exit 1; }
 
 profile=${NOTARY_KEYCHAIN_PROFILE:-DeskLayouterNotary}
 account=${SPARKLE_KEY_ACCOUNT:-meeting-bar}
@@ -26,7 +26,7 @@ export SPARKLE_PUBLIC_KEY=$("$tools/generate_keys" --account "$account" -p)
 app=$(UNIVERSAL=1 CONFIGURATION=release ./Scripts/build-app.sh)
 output="$PWD/.build/releases/$version"
 mkdir -p "$output"
-upload="$output/MeetingBar-notary.zip"
+upload="$output/MeetingCreator-notary.zip"
 ditto -c -k --keepParent "$app" "$upload"
 receipt="$output/notary-receipt.json"
 xcrun notarytool submit "$upload" --keychain-profile "$profile" --wait --output-format json > "$receipt"
@@ -39,7 +39,7 @@ xcrun stapler validate "$app"
 spctl --assess --type execute --verbose "$app"
 
 mkdir -p "$output/publish"
-ditto -c -k --keepParent "$app" "$output/publish/MeetingBar-$version.zip"
+ditto -c -k --keepParent "$app" "$output/publish/MeetingCreator-$version.zip"
 "$tools/generate_appcast" --account "$account" --maximum-deltas 0 \
     --download-url-prefix "${RELEASE_URL_PREFIX%/}/" "$output/publish"
 xmllint --noout "$output/publish/appcast.xml"

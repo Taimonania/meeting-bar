@@ -76,6 +76,35 @@ private func removesLegacyDismissalsWithoutChangingPresets() throws {
     try expect(try store.presets().map(\.name) == ["Keep"])
 }
 
+private func copiesLegacyPresetsWithoutOverwritingEitherStore() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let oldBase = root.appending(path: "Meeting Bar")
+    let newBase = root.appending(path: "MeetingCreator")
+    let files = FileManager.default
+    defer { try? files.removeItem(at: root) }
+    try LocalStore.migrateLegacyPresets(from: oldBase, to: newBase)
+    try expect(!files.fileExists(atPath: newBase.path))
+
+    let people = [Person(name: "Anna", email: "anna@example.org")]
+    let legacy = LocalStore(account: "test", base: oldBase)
+    let migrated = LocalStore(account: "test", base: newBase)
+    let other = LocalStore(account: "other", base: oldBase)
+    let existing = LocalStore(account: "other", base: newBase)
+    try legacy.savePreset(Preset(name: "Keep", people: people))
+    try other.savePreset(Preset(name: "Old", people: people))
+    try existing.savePreset(Preset(name: "New", people: people))
+    let unrelated = oldBase.appending(path: "Entra.json")
+    try Data("{}".utf8).write(to: unrelated)
+
+    try LocalStore.migrateLegacyPresets(from: oldBase, to: newBase)
+    try LocalStore.migrateLegacyPresets(from: oldBase, to: newBase)
+    try expect(try migrated.presets().map(\.name) == ["Keep"])
+    try expect(try legacy.presets().map(\.name) == ["Keep"])
+    try expect(try existing.presets().map(\.name) == ["New"])
+    try expect(try other.presets().map(\.name) == ["Old"])
+    try expect(!files.fileExists(atPath: newBase.appending(path: "Entra.json").path))
+}
+
 private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
     let fake = FakeGraph([
         #"{"value":[{"displayName":"O'Neil","mail":null,"userPrincipalName":"one@example.org"},{"displayName":"Duplicate","mail":"ONE@example.org"},{"displayName":"No address"}]}"#,
@@ -143,12 +172,8 @@ private func createsTeamsEventAndConfirmsRecording() async throws {
 }
 
 private func mapsRecordingModesAndChecksGraphReadBack() async throws {
-    try expect(RecordingMode(automatic: nil) == .videoAndTranscript)
-    try expect(RecordingMode(automatic: false, legacyVideo: true, legacyTranscript: true) == .off)
-    try expect(RecordingMode(automatic: true, legacyVideo: false, legacyTranscript: false) == .videoAndTranscript)
-    try expect(RecordingMode(automatic: nil, legacyVideo: true, legacyTranscript: false) == .off)
-    try expect(RecordingMode(automatic: nil, legacyVideo: false, legacyTranscript: true) == .off)
-    try expect(RecordingMode(automatic: nil, legacyVideo: true, legacyTranscript: true) == .videoAndTranscript)
+    try expect(RecordingMode(automatic: true) == .videoAndTranscript)
+    try expect(RecordingMode(automatic: false) == .off)
 
     let initiallyOn = #"{"value":[{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":true}]}"#
     for (mode, initial, confirmed, expectedPatch) in [
@@ -260,7 +285,8 @@ struct MeetingCoreChecks {
         try await searchesDirectoryUsingEscapedPrefixFilters()
         try persistsPresetEditsAndDeletesForTheSameAccount()
         try await mapsRecordingModesAndChecksGraphReadBack()
-        print("Eleven Meeting Core checks passed.")
+        try copiesLegacyPresetsWithoutOverwritingEitherStore()
+        print("Twelve Meeting Core checks passed.")
     }
 }
 

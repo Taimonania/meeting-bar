@@ -55,7 +55,7 @@ struct UITestFixture {
     let session: Session
 
     init() throws {
-        directory = FileManager.default.temporaryDirectory.appending(path: "meeting-bar-ui-\(UUID())")
+        directory = FileManager.default.temporaryDirectory.appending(path: "meeting-creator-ui-\(UUID())")
         let store = LocalStore(account: "ui-fixture", base: directory)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,

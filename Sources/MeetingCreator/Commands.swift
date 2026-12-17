@@ -3,13 +3,13 @@ import Foundation
 import MeetingCore
 
 @main
-struct MeetingBarEntry {
+struct MeetingCreatorEntry {
     @MainActor
     static func main() {
         let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
         if arguments.first == "--ui-test" {
             do {
-                try MeetingBarApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
+                try MeetingCreatorApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
             } catch {
                 FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
                 exit(EXIT_FAILURE)
@@ -17,7 +17,7 @@ struct MeetingBarEntry {
             return
         }
         guard !arguments.isEmpty else {
-            MeetingBarApp.main()
+            MeetingCreatorApp.main()
             return
         }
         Task { @MainActor in
@@ -36,7 +36,7 @@ struct MeetingBarEntry {
 @MainActor
 enum Commands {
     static let help = """
-    Meeting Bar
+    MeetingCreator
       create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-automatically true|false]
       search NAME
       presets
@@ -44,8 +44,7 @@ enum Commands {
       smoke-test EXPECTED_SIGN_IN_EMAIL
     TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
     Automatic recording and transcription default to on. Use --record-automatically false to opt out.
-    Legacy --record-video and --record-transcript options are accepted in v0.1.4. Either false opts out.
-    Sign in from the Meeting Bar menu before making Graph calls.
+    Sign in from the MeetingCreator menu before making Graph calls.
     """
 
     static func run(_ arguments: [String]) async throws {
@@ -88,7 +87,7 @@ enum Commands {
         var values: [String: [String]] = [:]
         for index in stride(from: 0, to: args.count, by: 2) {
             let option = args[index]
-            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-automatically", "--record-video", "--record-transcript"].contains(option),
+            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-automatically"].contains(option),
                   !args[index + 1].hasPrefix("--") else {
                 throw MeetingError.message(help)
             }
@@ -102,9 +101,7 @@ enum Commands {
         }
         return CreateInput(title: titles[0], start: starts[0], duration: minutes,
                            attendees: values["--attendee"], presets: values["--preset"],
-                           recordAutomatically: try recordingFlag("--record-automatically", in: values),
-                           recordVideo: try recordingFlag("--record-video", in: values),
-                           recordTranscript: try recordingFlag("--record-transcript", in: values))
+                           recordAutomatically: try recordingFlag("--record-automatically", in: values))
     }
 
     private static func recordingFlag(_ flag: String, in values: [String: [String]]) throws -> Bool? {

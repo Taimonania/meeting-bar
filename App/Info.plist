@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Meeting Bar</string>
-    <key>CFBundleDisplayName</key><string>Meeting Bar</string>
-    <key>CFBundleIdentifier</key><string>com.taimonania.meetingbar</string>
-    <key>CFBundleExecutable</key><string>MeetingBar</string>
+    <key>CFBundleName</key><string>MeetingCreator</string>
+    <key>CFBundleDisplayName</key><string>MeetingCreator</string>
+    <key>CFBundleIdentifier</key><string>com.taimonania.meetingcreator</string>
+    <key>CFBundleExecutable</key><string>MeetingCreator</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.4</string>
-    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>6</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -16,7 +16,7 @@
     <array>
         <dict>
             <key>CFBundleTypeRole</key><string>Editor</string>
-            <key>CFBundleURLSchemes</key><array><string>msauth.com.taimonania.meetingbar</string></array>
+            <key>CFBundleURLSchemes</key><array><string>msauth.com.taimonania.meetingcreator</string></array>
         </dict>
     </array>
     <key>SUScheduledCheckInterval</key><integer>14400</integer>

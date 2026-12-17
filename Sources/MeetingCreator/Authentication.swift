@@ -13,12 +13,12 @@ final class Authentication {
         let tenantID: UUID?
 
         static func load() throws -> Self {
-            let override = URL.applicationSupportDirectory.appending(path: "Meeting Bar/Entra.json")
+            let override = URL.applicationSupportDirectory.appending(path: "MeetingCreator/Entra.json")
             if FileManager.default.fileExists(atPath: override.path) {
                 return try JSONDecoder().decode(Self.self, from: Data(contentsOf: override))
             }
             guard let url = Bundle.main.url(forResource: "Entra", withExtension: "json") else {
-                throw MeetingError.message("This build needs a Meeting Bar Entra client ID.")
+                throw MeetingError.message("This build needs a MeetingCreator Entra client ID.")
             }
             return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
         }
@@ -36,22 +36,23 @@ final class Authentication {
     private static let scopes = ["Calendars.ReadWrite", "OnlineMeetings.ReadWrite", "User.ReadBasic.All"]
 
     init() throws {
+        try LocalStore.migrateLegacyPresets()
         #if DEBUG
         _ = Self.configureDiagnostics
         #endif
         configuration = try Configuration.load()
         authority = try Self.authority(for: configuration.tenantID)
         let config = MSALPublicClientApplicationConfig(clientId: configuration.clientID.uuidString.lowercased(),
-            redirectUri: "msauth.com.taimonania.meetingbar://auth", authority: authority)
-        config.cacheConfig.keychainSharingGroup = "com.taimonania.meetingbar"
+            redirectUri: "msauth.com.taimonania.meetingcreator://auth", authority: authority)
+        config.cacheConfig.keychainSharingGroup = "com.taimonania.meetingcreator"
         app = try MSALPublicClientApplication(configuration: config)
     }
 
     #if DEBUG
-    private static let diagnosticLog = Logger(subsystem: "com.taimonania.meetingbar", category: "MicrosoftSignIn")
+    private static let diagnosticLog = Logger(subsystem: "com.taimonania.meetingcreator", category: "MicrosoftSignIn")
 
     private static let configureDiagnostics: Void = {
-        guard UserDefaults.standard.bool(forKey: "MeetingBarMSALDiagnostics") else { return }
+        guard UserDefaults.standard.bool(forKey: "MeetingCreatorMSALDiagnostics") else { return }
         let logger = diagnosticLog
         let config = MSALGlobalConfig.loggerConfig
         config.logLevel = .verbose
@@ -120,7 +121,7 @@ final class Authentication {
                 .frame(width: 420, height: 120)
         )
         let window = NSWindow(contentViewController: controller)
-        window.title = "Sign in to Meeting Bar"
+        window.title = "Sign in to MeetingCreator"
         window.styleMask = [.titled]
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 420, height: 120))
@@ -147,7 +148,7 @@ final class Authentication {
             }
         }
         guard configuration.tenantID == nil || configuration.tenantID == selected.tenantID else {
-            throw MeetingError.message("Sign in to the organization configured for Meeting Bar.")
+            throw MeetingError.message("Sign in to the organization configured for MeetingCreator.")
         }
         try save(selected)
     }
@@ -164,7 +165,7 @@ final class Authentication {
 
     func session() async throws -> Session {
         guard let selection = try resolveSelection(), let account = try cachedAccount(selection.accountID) else {
-            throw MeetingError.message("Sign in with your Microsoft 365 work or school account from the Meeting Bar menu first.")
+            throw MeetingError.message("Sign in with your Microsoft 365 work or school account from the MeetingCreator menu first.")
         }
         let currentGeneration = generation
         let parameters = MSALSilentTokenParameters(scopes: Self.scopes, account: account)
@@ -198,8 +199,7 @@ struct Session {
 
     func create(_ input: CreateInput) async throws -> CreatedMeeting {
         let start = try MeetingTime.parse(input.start)
-        let recordingMode = RecordingMode(automatic: input.recordAutomatically,
-                                          legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
+        let recordingMode = RecordingMode(automatic: input.recordAutomatically ?? true)
         let presetPeople = try Preset.resolve(input.presets ?? [], in: store.presets())
         let people = try await service.resolve(input.attendees ?? [])
         let draft = MeetingDraft(title: input.title, start: start, duration: input.duration ?? 30,
@@ -215,13 +215,9 @@ struct CreateInput: Decodable {
     let attendees: [String]?
     let presets: [String]?
     let recordAutomatically: Bool?
-    let recordVideo: Bool?
-    let recordTranscript: Bool?
 
     enum CodingKeys: String, CodingKey {
         case title, start, duration, attendees, presets
         case recordAutomatically = "record_automatically"
-        case recordVideo = "record_video"
-        case recordTranscript = "record_transcript"
     }
 }

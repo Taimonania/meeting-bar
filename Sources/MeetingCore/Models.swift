@@ -96,9 +96,8 @@ public enum RecordingMode: String, Codable, Sendable {
     case videoAndTranscript
     case off
 
-    public init(automatic: Bool?, legacyVideo: Bool? = nil, legacyTranscript: Bool? = nil) {
-        let enabled = automatic ?? (legacyVideo != false && legacyTranscript != false)
-        self = enabled ? .videoAndTranscript : .off
+    public init(automatic: Bool) {
+        self = automatic ? .videoAndTranscript : .off
     }
 }
 

@@ -1,4 +1,4 @@
-# Meeting Bar v1
+# MeetingCreator v1
 
 Use SwiftUI in an AppKit popover on macOS 14+. SwiftPM builds the executable, and Sparkle 2 handles updates. A single executable handles the app, CLI and MCP stdio. This lets all three use the same MSAL identity and avoids a daemon or an extra runtime.
 
@@ -7,3 +7,5 @@ Use SwiftUI in an AppKit popover on macOS 14+. SwiftPM builds the executable, an
 - The UI keeps individual attendees and presets as separate chips. The draft combines their members and deduplicates by email. CLI and MCP accept addresses, directory names and named presets. Ambiguous names stop creation before sending invitations. MCP speaks JSON-RPC over stdio and exposes search, preset listing, and meeting creation.
 - A dedicated smoke test confirms the expected signed-in account, posts with only that account as attendee, verifies the flag and deletes the event even when a later step fails.
 - Release bundles use Developer ID, hardened runtime, notarization and the Sparkle EdDSA appcast. GitHub Releases hosts both the versioned download and the Sparkle appcast.
+
+MeetingCreator uses a new bundle ID and Keychain group. A sign-in initializes its own cache and copies missing account-scoped presets from Meeting Bar. The previous app keeps its own credentials and updater. MeetingCreator reads the separate `update-feed` appcast so older Meeting Bar builds stay on their final release.

@@ -14,8 +14,6 @@ enum MCP {
              ], "duration": ["type": "integer", "minimum": 1, "maximum": 1440, "default": 30],
               "attendees": stringArray, "presets": stringArray,
               "record_automatically": ["type": "boolean", "default": true, "description": "Automatically start recording and transcription together."],
-              "record_video": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
-              "record_transcript": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
              ], ["title", "start"],
              annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false]),
     ]
@@ -55,7 +53,7 @@ enum MCP {
                 emit(id: id, result: [
                     "protocolVersion": versions.contains(requested) ? requested : versions[0],
                     "capabilities": ["tools": [String: Any]()],
-                    "serverInfo": ["name": "meeting-bar", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"],
+                    "serverInfo": ["name": "meeting-creator", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.2.0"],
                 ])
             case "ping": emit(id: id, result: [:])
             case "tools/list": emit(id: id, result: ["tools": tools])

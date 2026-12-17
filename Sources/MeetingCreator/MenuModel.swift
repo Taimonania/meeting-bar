@@ -23,7 +23,7 @@ final class MenuModel {
             restoring = false
             if !signedOut {
                 username = fixture.session.username
-                displayName = "Meeting Bar Fixture"
+                displayName = "MeetingCreator Fixture"
                 do { presets = try fixture.session.store.presets() }
                 catch { notice = error.localizedDescription }
             }
@@ -52,7 +52,7 @@ final class MenuModel {
             guard username != nil else { throw MeetingError.message("Sign in to the fixture account first.") }
             return fixture.session
         }
-        guard let auth else { throw MeetingError.message("Meeting Bar needs its Entra configuration.") }
+        guard let auth else { throw MeetingError.message("MeetingCreator needs its Entra configuration.") }
         let current = accountGeneration
         do { return try await auth.session() }
         catch {
@@ -70,7 +70,7 @@ final class MenuModel {
             if let fixture {
                 resetAccountState()
                 username = fixture.session.username
-                displayName = "Meeting Bar Fixture"
+                displayName = "MeetingCreator Fixture"
                 await loadPresets()
                 return
             }

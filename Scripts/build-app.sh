@@ -3,9 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 configuration=${CONFIGURATION:-debug}
-app=${MEETING_BAR_APP_OUTPUT:-"$root/.build/Meeting Bar.app"}
+app=${MEETING_CREATOR_APP_OUTPUT:-"$root/.build/MeetingCreator.app"}
 mkdir -p "$root/.build"
-stage=$(mktemp -d "$root/.build/meeting-bar.XXXXXX")
+stage=$(mktemp -d "$root/.build/meeting-creator.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 typeset -a binaries
@@ -13,20 +13,20 @@ if [[ ${UNIVERSAL:-0} == 1 ]]; then
     for arch in arm64 x86_64; do
         build_flags=(--configuration "$configuration" --triple "$arch-apple-macosx14.0"
                      --scratch-path "$root/.build/universal/$arch")
-        swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product MeetingBar >&2
+        swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product MeetingCreator >&2
         directory=$(swift build --disable-keychain --disable-netrc "${build_flags[@]}" --show-bin-path)
-        binaries+=("$directory/MeetingBar")
+        binaries+=("$directory/MeetingCreator")
     done
 else
-    swift build --disable-keychain --disable-netrc --configuration "$configuration" --product MeetingBar >&2
+    swift build --disable-keychain --disable-netrc --configuration "$configuration" --product MeetingCreator >&2
     directory=$(swift build --disable-keychain --disable-netrc --configuration "$configuration" --show-bin-path)
-    binaries=("$directory/MeetingBar")
+    binaries=("$directory/MeetingCreator")
 fi
 
-staged_app="$stage/Meeting Bar.app"
+staged_app="$stage/MeetingCreator.app"
 contents="$staged_app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
-executable="$contents/MacOS/MeetingBar"
+executable="$contents/MacOS/MeetingCreator"
 for framework in MSAL Sparkle; do
     ditto "$directory/$framework.framework" "$contents/Frameworks/$framework.framework"
 done
@@ -58,7 +58,7 @@ relocate() {
 if (( ${#binaries} > 1 )); then
     typeset -a slices
     for binary in "${binaries[@]}"; do
-        slice="$stage/MeetingBar-${#slices}"
+        slice="$stage/MeetingCreator-${#slices}"
         cp "$binary" "$slice"
         relocate "$slice"
         slices+=("$slice")
