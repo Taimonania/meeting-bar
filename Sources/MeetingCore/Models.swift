@@ -43,6 +43,55 @@ public struct Preset: Codable, Identifiable, Sendable {
     }
 }
 
+public enum InviteChip: Identifiable, Sendable {
+    case person(Person)
+    case preset(Preset)
+
+    public enum ID: Hashable, Sendable {
+        case person(String)
+        case preset(String)
+    }
+
+    public var id: ID {
+        switch self {
+        case .person(let person): .person(person.id)
+        case .preset(let preset): .preset(preset.id)
+        }
+    }
+
+    fileprivate var people: [Person] {
+        switch self {
+        case .person(let person): [person]
+        case .preset(let preset): preset.people
+        }
+    }
+}
+
+public struct PeopleSelection: Sendable {
+    public private(set) var chips: [InviteChip]
+
+    public var people: [Person] {
+        Preset.unique(chips.flatMap(\.people))
+    }
+
+    public init(_ people: [Person] = []) {
+        chips = Preset.unique(people).map(InviteChip.person)
+    }
+
+    public mutating func add(_ chip: InviteChip) {
+        guard !chips.contains(where: { $0.id == chip.id }) else { return }
+        chips.append(chip)
+    }
+
+    public mutating func remove(_ chip: InviteChip) {
+        chips.removeAll { $0.id == chip.id }
+    }
+
+    public mutating func removeLast() -> Bool {
+        chips.popLast() != nil
+    }
+}
+
 public struct MeetingDraft: Sendable {
     public let title: String
     public let start: Date
@@ -61,19 +110,6 @@ public struct CreatedMeeting: Codable, Sendable {
     public let eventID: String
     public let joinURL: URL
     public let recordAutomatically: Bool
-}
-
-public struct ScannerMeeting: Codable, Identifiable, Sendable {
-    public let id: String
-    public let title: String
-    public let start: Date
-    public let joinURL: URL
-    public let recurring: Bool
-}
-
-public struct ScanResult: Codable, Sendable {
-    public let meetings: [ScannerMeeting]
-    public let unavailable: Int
 }
 
 public struct MeetingError: LocalizedError, Sendable {

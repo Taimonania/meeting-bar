@@ -18,6 +18,11 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            try LocalStore.removeLegacyDismissals()
+        } catch {
+            NSLog("Could not remove legacy Meeting Bar data: %@", error.localizedDescription)
+        }
         if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         }
@@ -40,16 +45,7 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate {
         statusItem.autosaveName = "MeetingBar"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
-        updateStatusIcon()
-    }
-
-    private func updateStatusIcon() {
-        withObservationTracking {
-            let symbol = model.meetings.isEmpty ? "video" : "video.badge.ellipsis"
-            statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Meeting Bar")
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.updateStatusIcon() }
-        }
+        statusItem.button?.image = NSImage(systemSymbolName: "video", accessibilityDescription: "Meeting Bar")
     }
 
     @objc private func togglePopover() {
@@ -65,7 +61,6 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate {
 private struct MenuPanel: View {
     enum Page: String, CaseIterable {
         case create = "New meeting"
-        case scanner = "Review recordings"
         case presets = "Invite presets"
     }
 
@@ -102,8 +97,7 @@ private struct MenuPanel: View {
                 Text(username).font(.caption).foregroundStyle(.secondary)
                 Picker("View", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { page in
-                        Text(page == .scanner && !model.meetings.isEmpty ?
-                             "\(page.rawValue) (\(model.meetings.count))" : page.rawValue).tag(page)
+                        Text(page.rawValue).tag(page)
                     }
                 }
                 .labelsHidden()
@@ -112,7 +106,6 @@ private struct MenuPanel: View {
                 Group {
                     switch page {
                     case .create: CreatePanel(model: model)
-                    case .scanner: ScannerPanel(model: model)
                     case .presets: PresetsPanel(model: model)
                     }
                 }
@@ -138,12 +131,7 @@ private struct CreatePanel: View {
     @State private var title = ""
     @State private var start = Date.now.addingTimeInterval(1_800)
     @State private var duration = 30
-    @State private var people: [Person] = []
-    @State private var selectedPresets = Set<String>()
-
-    private var attendees: [Person] {
-        Preset.unique(people + model.presets.filter { selectedPresets.contains($0.id) }.flatMap(\.people))
-    }
+    @State private var selection = PeopleSelection()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -156,25 +144,20 @@ private struct CreatePanel: View {
                     .accessibilityLabel("Duration in minutes")
                 Text("min")
             }
-            Menu {
+            Menu("Add preset", systemImage: "person.2") {
                 ForEach(model.presets) { preset in
-                    Toggle(isOn: Binding(get: { selectedPresets.contains(preset.id) }, set: { enabled in
-                        if enabled { selectedPresets.insert(preset.id) }
-                        else { selectedPresets.remove(preset.id) }
-                    })) { Text(preset.name) }
+                    Button(preset.name) { selection.add(.preset(preset)) }
+                        .disabled(selection.chips.contains { $0.id == .preset(preset.id) })
                 }
-            } label: {
-                Label(selectedPresets.isEmpty ? "Add invite presets" : "\(selectedPresets.count) invite presets",
-                      systemImage: "person.2")
             }
             .disabled(model.presets.isEmpty)
-            .help(model.presets.isEmpty ? "Save a preset in Invite presets first." : "Choose the presets to invite.")
+            .help(model.presets.isEmpty ? "Save a preset in Invite presets first." : "Add the people from an invite preset.")
             .fixedSize()
-            PeoplePicker(model: model, people: $people)
+            PeoplePicker(model: model, selection: $selection)
             HStack {
-                Text(attendees.isEmpty ? "Only you" : "\(attendees.count) attendee(s)")
+                let attendees = selection.people
+                Text(attendees.isEmpty ? "Only you" : "\(attendees.count) \(attendees.count == 1 ? "attendee" : "attendees")")
                     .foregroundStyle(.secondary)
-                    .help(attendees.map(\.email).joined(separator: ", "))
                 Spacer()
                 Button("Create Teams meeting") {
                     let draft = MeetingDraft(title: title, start: start, duration: duration, people: attendees)
@@ -182,8 +165,7 @@ private struct CreatePanel: View {
                         await model.create(draft)
                         if model.created != nil || model.pending != nil {
                             title = ""
-                            people = []
-                            selectedPresets = []
+                            selection = PeopleSelection()
                         }
                     }
                 }
@@ -194,7 +176,7 @@ private struct CreatePanel: View {
                 VStack(alignment: .leading) {
                     Text("Meeting created. Recording still needs confirmation.")
                     HStack {
-                        Button("Retry recording") { Task { await model.enable(pending.eventID) } }
+                        Button("Retry recording") { Task { await model.retryRecording() } }
                             .disabled(model.busy)
                         Button("Clear") { model.pending = nil; model.notice = nil }
                             .disabled(model.busy)
@@ -217,92 +199,38 @@ private struct CreatePanel: View {
     }
 }
 
-private struct ScannerPanel: View {
-    let model: MenuModel
-    @State private var confirmSeries: ScannerMeeting?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Upcoming · next 7 days").foregroundStyle(.secondary)
-                Spacer()
-                if model.scanning { ProgressView().controlSize(.small) }
-                Button("Scan now") { Task { await model.scan() } }
-                    .disabled(model.scanning)
-            }
-            if model.meetings.isEmpty, !model.scanning, model.scanError == nil {
-                Text("No meetings to review.")
-            }
-            if let error = model.scanError { Text(error).font(.callout) }
-            if model.unavailable > 0 {
-                Text("Recording options unavailable for \(model.unavailable) meeting(s).").font(.caption)
-            }
-            if !model.meetings.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.meetings) { meeting in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(meeting.title).fontWeight(.medium)
-                                Text(meeting.start.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
-                                HStack {
-                                    Button(meeting.recurring ? "Enable for Teams link…" : "Enable recording") {
-                                        if meeting.recurring { confirmSeries = meeting }
-                                        else { Task { await model.enable(meeting.id) } }
-                                    }
-                                    Button("Dismiss") { Task { await model.dismiss(meeting) } }
-                                }
-                                .disabled(model.busy)
-                            }
-                        }
-                    }
-                }
-                .frame(maxHeight: 230)
-            }
-        }
-        .confirmationDialog("Recurring Teams meeting", isPresented: Binding(
-            get: { confirmSeries != nil }, set: { if !$0 { confirmSeries = nil } }
-        ), presenting: confirmSeries) { meeting in
-            Button("Enable recording") { Task { await model.enable(meeting.id) } }
-        } message: { _ in
-            Text("Other occurrences that share this Teams link may also use the updated setting.")
-        }
-    }
-}
-
 private struct PresetsPanel: View {
     let model: MenuModel
     @State private var editing: Preset?
     @State private var name = ""
-    @State private var people: [Person] = []
+    @State private var selection = PeopleSelection()
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !model.presets.isEmpty {
-                Picker("Saved presets", selection: Binding(
-                    get: { editing?.id },
-                    set: { id in
-                        if let preset = model.presets.first(where: { $0.id == id }) {
-                            load(preset)
-                        } else {
-                            reset()
-                        }
-                    }
-                )) {
-                    Text("New preset").tag(nil as String?)
-                    ForEach(model.presets) { preset in
-                        Text(preset.name).tag(Optional(preset.id))
+            Picker("Saved presets", selection: Binding(
+                get: { editing?.id },
+                set: { id in
+                    if let preset = model.presets.first(where: { $0.id == id }) {
+                        load(preset)
+                    } else {
+                        reset()
                     }
                 }
-                .disabled(model.busy)
+            )) {
+                Text("New preset").tag(nil as String?)
+                ForEach(model.presets) { preset in
+                    Text(preset.name).tag(Optional(preset.id))
+                }
             }
+            .disabled(model.busy || model.presets.isEmpty)
             TextField("Preset name", text: $name)
-            PeoplePicker(model: model, people: $people)
+            PeoplePicker(model: model, selection: $selection)
+                .id(editing?.id)
             HStack {
                 Button(editing == nil ? "Save preset" : "Save changes") {
                     do {
-                        let preset = try Preset(name: name, people: people)
+                        let preset = try Preset(name: name, people: selection.people)
                         error = nil
                         Task {
                             await model.savePreset(preset, replacing: editing?.id)
@@ -328,80 +256,14 @@ private struct PresetsPanel: View {
     private func load(_ preset: Preset) {
         editing = preset
         name = preset.name
-        people = preset.people
+        selection = PeopleSelection(preset.people)
         error = nil
     }
 
     private func reset() {
         editing = nil
         name = ""
-        people = []
+        selection = PeopleSelection()
         error = nil
-    }
-}
-
-private struct PeoplePicker: View {
-    let model: MenuModel
-    @Binding var people: [Person]
-    @State private var query = ""
-    @State private var matches: [Person] = []
-    @State private var searchStatus: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            HStack {
-                TextField("Find people or enter an email", text: $query)
-                    .onSubmit { if Person.isAddress(term) { add(.init(name: term, email: term)) } }
-                if Person.isAddress(term) {
-                    Button("Add email") { add(.init(name: term, email: term)) }
-                }
-            }
-            if let searchStatus { Text(searchStatus).font(.caption) }
-            if !term.isEmpty && !matches.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading) {
-                        ForEach(matches) { person in
-                            Button { add(person) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(person.name)
-                                    Text(person.email).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.buttonStyle(.plain)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 115)
-            }
-            if !people.isEmpty {
-                Menu("\(people.count) selected") {
-                    ForEach(people) { person in
-                        Button("Remove \(person.name) · \(person.email)") { people.removeAll { $0.id == person.id } }
-                    }
-                }.fixedSize()
-            }
-        }
-        .task(id: query) {
-            matches = []
-            searchStatus = nil
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard term.count >= 2, !Person.isAddress(term) else { return }
-            searchStatus = "Searching the Microsoft directory…"
-            do {
-                try await Task.sleep(for: .milliseconds(300))
-                let results = try await model.search(term)
-                guard !Task.isCancelled else { return }
-                matches = results
-                searchStatus = results.isEmpty ? "No directory matches. You can enter an email address." : nil
-            } catch {
-                if !Task.isCancelled { searchStatus = Authentication.message(error) }
-            }
-        }
-    }
-
-    private func add(_ person: Person) {
-        people = Preset.unique(people + [person])
-        query = ""
-        matches = []
-        searchStatus = nil
     }
 }

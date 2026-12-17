@@ -14,10 +14,6 @@ enum MCP {
              ], "duration": ["type": "integer", "minimum": 1, "maximum": 1440, "default": 30],
               "attendees": stringArray, "presets": stringArray], ["title", "start"],
              annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false]),
-        tool("scan_meetings", "List upcoming Teams meetings you organize with automatic recording disabled.", [:], []),
-        tool("enable_recording", "Enable and verify automatic recording for a scanner event ID.",
-             ["event_id": text], ["event_id"],
-             annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true]),
     ]
 
     private static let text: [String: Any] = ["type": "string", "minLength": 1]
@@ -88,15 +84,9 @@ enum MCP {
             data = try await Commands.json(authentication.session().service.search(query))
         case "list_presets":
             data = try await Commands.json(authentication.session().store.presets())
-        case "scan_meetings":
-            data = try await Commands.json(authentication.session().scan())
         case "create_meeting":
             let input = try JSONDecoder().decode(CreateInput.self, from: JSONSerialization.data(withJSONObject: args))
             let result = try await authentication.session().create(input)
-            data = try Commands.json(result)
-        case "enable_recording":
-            let id = try argument("event_id", from: args)
-            let result = try await authentication.session().service.enable(eventID: id)
             data = try Commands.json(result)
         default: throw MeetingError.message("Unknown tool.")
         }

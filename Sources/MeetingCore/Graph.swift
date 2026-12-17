@@ -6,19 +6,10 @@ public struct GraphRequest: Sendable {
     public var query: [URLQueryItem] = []
     public var headers: [String: String] = [:]
     public var body: Data?
-    public var nextPage: URL?
 
     public init(_ path: [String]) { self.path = path }
 
     public func url() throws -> URL {
-        if let nextPage {
-            guard nextPage.scheme == "https", nextPage.host == "graph.microsoft.com",
-                  nextPage.port == nil, nextPage.user == nil, nextPage.password == nil,
-                  nextPage.path.hasPrefix("/v1.0/") else {
-                throw MeetingError.message("Graph returned an unexpected paging URL.")
-            }
-            return nextPage
-        }
         var components = URLComponents()
         components.scheme = "https"
         components.host = "graph.microsoft.com"
@@ -140,10 +131,10 @@ public struct MeetingService: Sendable {
         return try await completeRecording(for: event)
     }
 
-    public func enable(eventID: String) async throws -> CreatedMeeting {
-        let event = try await calendarEvent(eventID)
-        guard candidate(event, after: now()) != nil else {
-            throw MeetingError.message("Choose a future Teams meeting that you organize.")
+    public func retryRecording(_ pending: RecordingPending) async throws -> CreatedMeeting {
+        let event = try await calendarEvent(pending.eventID)
+        guard let start = event.start?.date, start > now() else {
+            throw MeetingError.message("Choose a meeting that has not started.")
         }
         return try await completeRecording(for: event)
     }
@@ -163,54 +154,6 @@ public struct MeetingService: Sendable {
             throw MeetingError.message("Test cleanup failed for event \(event.id). Delete that event in Outlook. \(error.localizedDescription)")
         }
         return try result.get()
-    }
-
-    public func scan(dismissed: Set<String> = []) async throws -> ScanResult {
-        let start = now()
-        var request = GraphRequest(["me", "calendarView"])
-        request.query = [
-            .init(name: "startDateTime", value: ISO8601DateFormatter().string(from: start)),
-            .init(name: "endDateTime", value: ISO8601DateFormatter().string(from: start.addingTimeInterval(604_800))),
-            // Graph may omit Teams provider and join URL unless isOnlineMeeting is selected too.
-            .init(name: "$select", value: "id,subject,start,isOrganizer,isCancelled,isOnlineMeeting,onlineMeetingProvider,onlineMeeting,type"),
-        ]
-        request.headers = ["Prefer": "outlook.timezone=\"UTC\", IdType=\"ImmutableId\""]
-        var seen = Set<URL>()
-        var events: [Event] = []
-        repeat {
-            let page: Page<Event> = try await decode(request)
-            events.append(contentsOf: page.value)
-            if let next = page.next, !seen.insert(next).inserted {
-                throw MeetingError.message("Graph repeated a calendar page.")
-            }
-            request.nextPage = page.next
-        } while request.nextPage != nil
-
-        let candidates = events.compactMap { candidate($0, after: start) }.sorted { $0.start < $1.start }
-        var checked = Set<URL>()
-        var meetings: [ScannerMeeting] = []
-        var unavailable = 0
-        for meeting in candidates where checked.insert(meeting.joinURL).inserted && !dismissed.contains(meeting.id) {
-            do {
-                guard let online = try await onlineMeeting(joinURL: meeting.joinURL),
-                      let recording = online.recordAutomatically else {
-                    unavailable += 1
-                    continue
-                }
-                if !recording { meetings.append(meeting) }
-            } catch let error as GraphFailure where [403, 404].contains(error.status) {
-                unavailable += 1
-            }
-        }
-        return ScanResult(meetings: meetings, unavailable: unavailable)
-    }
-
-    private func candidate(_ event: Event, after: Date) -> ScannerMeeting? {
-        guard event.isOrganizer == true, event.isCancelled != true,
-              event.onlineMeetingProvider == "teamsForBusiness", let url = event.onlineMeeting?.joinUrl,
-              let start = event.start?.date, start > after else { return nil }
-        return ScannerMeeting(id: event.id, title: event.subject ?? "Teams meeting",
-                              start: start, joinURL: url, recurring: ["occurrence", "exception", "seriesMaster"].contains(event.type ?? ""))
     }
 
     private func postEvent(_ draft: MeetingDraft) async throws -> Event {
@@ -303,13 +246,8 @@ private struct DirectoryUser: Decodable {
 private struct Event: Decodable {
     struct Link: Decodable { let joinUrl: URL? }
     var id: String
-    var subject: String?
     var start: GraphTime?
     var onlineMeeting: Link?
-    var isOrganizer: Bool?
-    var isCancelled: Bool?
-    var onlineMeetingProvider: String?
-    var type: String?
 }
 
 private struct OnlineMeeting: Decodable {

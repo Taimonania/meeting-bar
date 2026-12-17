@@ -31,8 +31,6 @@ enum Commands {
       create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]...
       search NAME
       presets
-      scan
-      enable EVENT_ID
       mcp
       smoke-test EXPECTED_SIGN_IN_EMAIL
     TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
@@ -56,13 +54,6 @@ enum Commands {
         case "presets":
             try require(positional, count: 0)
             try await output(Authentication().session().store.presets())
-        case "scan":
-            try require(positional, count: 0)
-            try await output(Authentication().session().scan())
-        case "enable":
-            try require(positional, count: 1)
-            let result = try await Authentication().session().service.enable(eventID: positional[0])
-            try output(result)
         case "smoke-test":
             try require(positional, count: 1)
             let session = try await Authentication().session()

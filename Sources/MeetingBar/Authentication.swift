@@ -204,10 +204,6 @@ struct Session {
                                  people: presetPeople + people)
         return try await service.create(draft)
     }
-
-    func scan() async throws -> ScanResult {
-        try await service.scan(dismissed: Set(store.dismissals().keys))
-    }
 }
 
 struct CreateInput: Decodable {

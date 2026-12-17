@@ -1,13 +1,13 @@
 # Meeting Bar
 
-Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It creates Teams calendar invitations with automatic recording enabled and shows upcoming meetings you organize where the setting is off.
+Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It creates Teams calendar invitations with automatic recording enabled.
 
 ## Install from a team release
 
 1. Download the Meeting Bar ZIP from [GitHub Releases](https://github.com/Taimonania/meeting-bar/releases/latest) and open it.
 2. Drag **Meeting Bar.app** to **Applications** and open it.
 3. Click the video icon in the menu bar and choose **Sign in with Microsoft**. Use your Microsoft 365 work or school account. If Microsoft asks for administrator approval, see the consent section below.
-4. Save groups under **Invite presets**. To enable recording on an existing meeting, open **Review recordings** and select **Enable recording**. **Dismiss** hides the item locally.
+4. Save groups under **Invite presets**. In **New meeting**, use **Add preset** or search for individual attendees. Remove entries with ×. In the people field, press Return to add the first match or a typed email. Press Delete with an empty field to remove the last chip.
 
 ## CLI and MCP
 
@@ -18,10 +18,9 @@ meeting_bar="/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
 "$meeting_bar" search Michael
 "$meeting_bar" presets
 "$meeting_bar" create --title "AGS sync" --start "tomorrow 13:30" --duration 30 --preset "AGS Team"
-"$meeting_bar" scan
 ```
 
-A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify recording after it creates the calendar event, use `enable EVENT_ID` for that event.
+A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify recording after it creates the calendar event, the command returns the event ID. Avoid repeating the create command because the calendar event already exists.
 
 For an MCP client with a local stdio server configuration:
 
@@ -46,7 +45,7 @@ args = ["mcp"]
 
 ## Microsoft Entra consent
 
-Meeting Bar defaults to a public multitenant app registration for Microsoft 365 work and school accounts. It uses delegated Microsoft Graph permissions: `Calendars.ReadWrite` for calendar invitations and scanning, `OnlineMeetings.ReadWrite` for recording options, and `User.ReadBasic.All` for directory search. Teams and Exchange Online availability and organization policy still apply. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
+Meeting Bar defaults to a public multitenant app registration for Microsoft 365 work and school accounts. It uses delegated Microsoft Graph permissions: `Calendars.ReadWrite` for calendar invitations, `OnlineMeetings.ReadWrite` for recording options, and `User.ReadBasic.All` for directory search. Teams and Exchange Online availability and organization policy still apply. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
 
 The bundled app registration has an unverified publisher. Microsoft's risk-based consent policy blocks user consent for most newly registered unverified multitenant apps requesting more than basic sign-in in another tenant. Organizations can also restrict user consent through their own policy. Plan for an administrator to approve Meeting Bar in an external tenant. [Publisher verification and risk-based consent](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview) · [User consent policies](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/configure-user-consent)
 
@@ -91,7 +90,7 @@ To test authentication, build with the Developer ID identity and macOS provision
 ".build/Meeting Bar.app/Contents/MacOS/MeetingBar" smoke-test test-user@example.org
 ```
 
-After the smoke test, create a second test for the designated account only through the menu. Confirm its recording flag through Graph. Create an Outlook or Notion Calendar test meeting using built-in Teams conferencing, again with only the designated account. Scan, enable and confirm the flag through Graph. Remove both events. Exercise the signed-in CLI and MCP with scan/search and use the same test-account-only restriction for any additional invitations. Reopen the app once to check silent sign-in and the shared Keychain cache.
+After the smoke test, create a meeting for the designated account only through **New meeting**. Confirm its recording flag through Graph and remove the event. Exercise directory search and preset listing in the signed-in CLI and MCP. Use the same test account as the sole attendee for any additional invitations. Reopen the app once to check silent sign-in and the shared Keychain cache.
 
 ## Sign and release
 
