@@ -25,6 +25,43 @@ private func resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates() throws {
     try expectMeetingError { try Preset.resolve(["missing"], in: presets) }
 }
 
+private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
+    let fake = FakeGraph([
+        #"{"value":[{"displayName":"O'Neil","mail":null,"userPrincipalName":"one@example.org"},{"displayName":"Duplicate","mail":"ONE@example.org"},{"displayName":"No address"}]}"#,
+    ])
+    let service = MeetingService(send: { try await fake.send($0) })
+    try expect(try await service.search("  ") == [])
+    try expect(try await service.search("  O'Ne  ") == [Person(name: "O'Neil", email: "one@example.org")])
+    let requests = await fake.requests
+    try expect(requests.count == 1)
+    let request = try required(requests.first)
+    try expect(request.path == ["users"])
+    let url = try required(URLComponents(url: request.url(), resolvingAgainstBaseURL: false))
+    let query = try required(url.queryItems)
+    try expect(query.first { $0.name == "$select" }?.value == "displayName,mail,userPrincipalName")
+    try expect(query.first { $0.name == "$filter" }?.value ==
+        "startswith(displayName,'O''Ne') or startswith(givenName,'O''Ne') or startswith(surname,'O''Ne') or startswith(mail,'O''Ne') or startswith(userPrincipalName,'O''Ne')")
+}
+
+private func persistsPresetEditsAndDeletesForTheSameAccount() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let people = [Person(name: "Test", email: "test@example.org")]
+    let original = try Preset(name: "Original", people: people)
+    let edited = try Preset(name: "Renamed", people: people)
+    let store = LocalStore(account: "test", base: base)
+    try expect(try store.presets().isEmpty)
+    try store.savePreset(original)
+    let reopened = LocalStore(account: "test", base: base)
+    try expect(try reopened.presets().map(\.name) == ["Original"])
+    try expect(try LocalStore(account: "other", base: base).presets().isEmpty)
+    try reopened.savePreset(edited, replacing: original.id)
+    try expect(try store.presets().map(\.name) == ["Renamed"])
+    try expect(try Preset.resolve(["renamed"], in: store.presets()) == people)
+    try store.deletePreset(edited.id)
+    try expect(try reopened.presets().isEmpty)
+}
+
 private func createsTeamsEventAndConfirmsRecording() async throws {
     let fake = FakeGraph([
         event, #"{"value":[]}"#, onlineOff, #"{}"#, onlineOn,
@@ -131,7 +168,9 @@ struct MeetingCoreChecks {
         try await createsTeamsEventAndConfirmsRecording()
         try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
         try await scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting()
-        print("Six Meeting Core checks passed.")
+        try await searchesDirectoryUsingEscapedPrefixFilters()
+        try persistsPresetEditsAndDeletesForTheSameAccount()
+        print("Eight Meeting Core checks passed.")
     }
 }
 
