@@ -79,7 +79,12 @@ private func scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting() async throws 
     let scans = try await service.scan()
     try expect(scans.meetings.map(\.id) == ["event-1"])
     try expect(scans.unavailable == 0)
-    try expect(await fake.requests.map(\.method) == ["GET", "GET", "GET"])
+    let scanRequests = await fake.requests
+    try expect(scanRequests.map(\.method) == ["GET", "GET", "GET"])
+    let projection = try required(scanRequests.first?.query.first { $0.name == "$select" }?.value)
+    // Real calendarView responses need this field to include Teams metadata.
+    try expect(Set(projection.split(separator: ",")).isSuperset(of: ["isOnlineMeeting", "onlineMeetingProvider", "onlineMeeting"]))
+    try expect(scanRequests[1].nextPage?.absoluteString == "https://graph.microsoft.com/v1.0/me/calendarView?skip=1")
     let enable = FakeGraph([upcoming, onlineOff, #"{}"#, onlineOn])
     let enabled = try await MeetingService(send: { try await enable.send($0) }, now: { now }).enable(eventID: "event-1")
     try expect(enabled.recordAutomatically)

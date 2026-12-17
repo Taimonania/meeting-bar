@@ -171,7 +171,8 @@ public struct MeetingService: Sendable {
         request.query = [
             .init(name: "startDateTime", value: ISO8601DateFormatter().string(from: start)),
             .init(name: "endDateTime", value: ISO8601DateFormatter().string(from: start.addingTimeInterval(604_800))),
-            .init(name: "$select", value: "id,subject,start,isOrganizer,isCancelled,onlineMeetingProvider,onlineMeeting,type"),
+            // Graph may omit Teams provider and join URL unless isOnlineMeeting is selected too.
+            .init(name: "$select", value: "id,subject,start,isOrganizer,isCancelled,isOnlineMeeting,onlineMeetingProvider,onlineMeeting,type"),
         ]
         request.headers = ["Prefer": "outlook.timezone=\"UTC\", IdType=\"ImmutableId\""]
         var seen = Set<URL>()
