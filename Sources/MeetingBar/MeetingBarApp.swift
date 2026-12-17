@@ -3,22 +3,62 @@ import MeetingCore
 import Sparkle
 import SwiftUI
 
-struct MeetingBarApp: App {
-    @State private var model = MenuModel()
-    private let updater: SPUStandardUpdaterController?
+@MainActor
+final class MeetingBarApp: NSObject, NSApplicationDelegate {
+    private let model = MenuModel()
+    private let popover = NSPopover()
+    private var statusItem: NSStatusItem!
+    private var updater: SPUStandardUpdaterController?
 
-    init() {
-        let config = Bundle.main.infoDictionary
-        updater = config?["SUFeedURL"] == nil ? nil :
-            SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = MeetingBarApp()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
     }
 
-    var body: some Scene {
-        MenuBarExtra("Meeting Bar", systemImage: model.meetings.isEmpty ? "video" : "video.badge.ellipsis") {
-            MenuPanel(model: model, updater: updater)
-                .frame(width: 440)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
+            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
         }
-        .menuBarExtraStyle(.window)
+
+        // Own the popover size so it can shrink when the visible SwiftUI content changes.
+        let panel = MenuPanel(model: model, updater: updater)
+            .frame(width: 440)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
+                self?.popover.contentSize = size
+            }
+            .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        let host = NSHostingController(rootView: panel)
+        popover.behavior = .transient
+        popover.hasFullSizeContent = true
+        popover.contentViewController = host
+        popover.contentSize = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.autosaveName = "MeetingBar"
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover)
+        updateStatusIcon()
+    }
+
+    private func updateStatusIcon() {
+        withObservationTracking {
+            let symbol = model.meetings.isEmpty ? "video" : "video.badge.ellipsis"
+            statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Meeting Bar")
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.updateStatusIcon() }
+        }
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
     }
 }
 
@@ -116,20 +156,20 @@ private struct CreatePanel: View {
                     .accessibilityLabel("Duration in minutes")
                 Text("min")
             }
-            if !model.presets.isEmpty {
-                Menu {
-                    ForEach(model.presets) { preset in
-                        Toggle(isOn: Binding(get: { selectedPresets.contains(preset.id) }, set: { enabled in
-                            if enabled { selectedPresets.insert(preset.id) }
-                            else { selectedPresets.remove(preset.id) }
-                        })) { Text(preset.name) }
-                    }
-                } label: {
-                    Label(selectedPresets.isEmpty ? "Add invite presets" : "\(selectedPresets.count) invite presets",
-                          systemImage: "person.2")
+            Menu {
+                ForEach(model.presets) { preset in
+                    Toggle(isOn: Binding(get: { selectedPresets.contains(preset.id) }, set: { enabled in
+                        if enabled { selectedPresets.insert(preset.id) }
+                        else { selectedPresets.remove(preset.id) }
+                    })) { Text(preset.name) }
                 }
-                .fixedSize()
+            } label: {
+                Label(selectedPresets.isEmpty ? "Add invite presets" : "\(selectedPresets.count) invite presets",
+                      systemImage: "person.2")
             }
+            .disabled(model.presets.isEmpty)
+            .help(model.presets.isEmpty ? "Save a preset in Invite presets first." : "Choose the presets to invite.")
+            .fixedSize()
             PeoplePicker(model: model, people: $people)
             HStack {
                 Text(attendees.isEmpty ? "Only you" : "\(attendees.count) attendee(s)")
@@ -240,20 +280,22 @@ private struct PresetsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.presets.isEmpty {
-                HStack {
-                    Menu("Edit a preset") {
-                        ForEach(model.presets) { preset in
-                            Button(preset.name) {
-                                editing = preset
-                                name = preset.name
-                                people = preset.people
-                            }
+                Picker("Saved presets", selection: Binding(
+                    get: { editing?.id },
+                    set: { id in
+                        if let preset = model.presets.first(where: { $0.id == id }) {
+                            load(preset)
+                        } else {
+                            reset()
                         }
                     }
-                    if editing != nil {
-                        Button("New preset") { reset() }
+                )) {
+                    Text("New preset").tag(nil as String?)
+                    ForEach(model.presets) { preset in
+                        Text(preset.name).tag(Optional(preset.id))
                     }
                 }
+                .disabled(model.busy)
             }
             TextField("Preset name", text: $name)
             PeoplePicker(model: model, people: $people)
@@ -264,7 +306,7 @@ private struct PresetsPanel: View {
                         error = nil
                         Task {
                             await model.savePreset(preset, replacing: editing?.id)
-                            if model.notice == nil { reset() }
+                            if model.notice == nil { load(preset) }
                         }
                     } catch { self.error = error.localizedDescription }
                 }
@@ -283,6 +325,13 @@ private struct PresetsPanel: View {
         }
     }
 
+    private func load(_ preset: Preset) {
+        editing = preset
+        name = preset.name
+        people = preset.people
+        error = nil
+    }
+
     private func reset() {
         editing = nil
         name = ""
@@ -296,7 +345,7 @@ private struct PeoplePicker: View {
     @Binding var people: [Person]
     @State private var query = ""
     @State private var matches: [Person] = []
-    @State private var error: String?
+    @State private var searchStatus: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -308,7 +357,7 @@ private struct PeoplePicker: View {
                     Button("Add email") { add(.init(name: term, email: term)) }
                 }
             }
-            if let error { Text(error).font(.caption) }
+            if let searchStatus { Text(searchStatus).font(.caption) }
             if !term.isEmpty && !matches.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading) {
@@ -333,15 +382,18 @@ private struct PeoplePicker: View {
         }
         .task(id: query) {
             matches = []
-            error = nil
+            searchStatus = nil
             let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard term.count >= 2, !Person.isAddress(term) else { return }
+            searchStatus = "Searching the Microsoft directory…"
             do {
                 try await Task.sleep(for: .milliseconds(300))
                 let results = try await model.search(term)
-                if !Task.isCancelled { matches = results }
+                guard !Task.isCancelled else { return }
+                matches = results
+                searchStatus = results.isEmpty ? "No directory matches. You can enter an email address." : nil
             } catch {
-                if !Task.isCancelled { self.error = Authentication.message(error) }
+                if !Task.isCancelled { searchStatus = Authentication.message(error) }
             }
         }
     }
@@ -350,5 +402,6 @@ private struct PeoplePicker: View {
         people = Preset.unique(people + [person])
         query = ""
         matches = []
+        searchStatus = nil
     }
 }
