@@ -198,7 +198,8 @@ struct Session {
 
     func create(_ input: CreateInput) async throws -> CreatedMeeting {
         let start = try MeetingTime.parse(input.start)
-        let recordingMode = try RecordingMode(video: input.recordVideo ?? true, transcript: input.recordTranscript ?? true)
+        let recordingMode = RecordingMode(automatic: input.recordAutomatically,
+                                          legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
         let presetPeople = try Preset.resolve(input.presets ?? [], in: store.presets())
         let people = try await service.resolve(input.attendees ?? [])
         let draft = MeetingDraft(title: input.title, start: start, duration: input.duration ?? 30,
@@ -213,11 +214,13 @@ struct CreateInput: Decodable {
     let duration: Int?
     let attendees: [String]?
     let presets: [String]?
+    let recordAutomatically: Bool?
     let recordVideo: Bool?
     let recordTranscript: Bool?
 
     enum CodingKeys: String, CodingKey {
         case title, start, duration, attendees, presets
+        case recordAutomatically = "record_automatically"
         case recordVideo = "record_video"
         case recordTranscript = "record_transcript"
     }

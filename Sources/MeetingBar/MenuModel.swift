@@ -15,8 +15,20 @@ final class MenuModel {
     var busy = false
     private(set) var accountGeneration = 0
     private var auth: Authentication?
+    private let fixture: UITestFixture?
 
-    init() {
+    init(fixture: UITestFixture? = nil, signedOut: Bool = false) {
+        self.fixture = fixture
+        if let fixture {
+            restoring = false
+            if !signedOut {
+                username = fixture.session.username
+                displayName = "Meeting Bar Fixture"
+                do { presets = try fixture.session.store.presets() }
+                catch { notice = error.localizedDescription }
+            }
+            return
+        }
         do {
             auth = try Authentication()
         } catch { notice = Authentication.message(error) }
@@ -36,6 +48,10 @@ final class MenuModel {
     }
 
     private func session() async throws -> Session {
+        if let fixture {
+            guard username != nil else { throw MeetingError.message("Sign in to the fixture account first.") }
+            return fixture.session
+        }
         guard let auth else { throw MeetingError.message("Meeting Bar needs its Entra configuration.") }
         let current = accountGeneration
         do { return try await auth.session() }
@@ -51,6 +67,13 @@ final class MenuModel {
 
     func signIn() async {
         await action {
+            if let fixture {
+                resetAccountState()
+                username = fixture.session.username
+                displayName = "Meeting Bar Fixture"
+                await loadPresets()
+                return
+            }
             if auth == nil { auth = try Authentication() }
             try await auth?.signIn()
             resetAccountState()

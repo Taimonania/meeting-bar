@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 configuration=${CONFIGURATION:-debug}
-app="$root/.build/Meeting Bar.app"
+app=${MEETING_BAR_APP_OUTPUT:-"$root/.build/Meeting Bar.app"}
 mkdir -p "$root/.build"
 stage=$(mktemp -d "$root/.build/meeting-bar.XXXXXX")
 trap 'rm -rf "$stage"' EXIT

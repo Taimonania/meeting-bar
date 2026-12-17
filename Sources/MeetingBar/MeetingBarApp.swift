@@ -4,31 +4,51 @@ import Sparkle
 import SwiftUI
 
 @MainActor
-final class MeetingBarApp: NSObject, NSApplicationDelegate {
-    private let model = MenuModel()
+final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private let model: MenuModel
+    private let testOptions: UITestOptions?
+    private let fixture: UITestFixture?
+    private var screenshotSignal: DispatchSourceSignal?
     private let popover = NSPopover()
     private var statusItem: NSStatusItem!
     private var updater: SPUStandardUpdaterController?
 
+    private init(testOptions: UITestOptions?, fixture: UITestFixture?) {
+        self.testOptions = testOptions
+        self.fixture = fixture
+        model = MenuModel(fixture: fixture, signedOut: testOptions?.signedOut == true)
+    }
+
     static func main() {
+        let delegate = MeetingBarApp(testOptions: nil, fixture: nil)
+        run(delegate)
+    }
+
+    static func main(testOptions: UITestOptions) throws {
+        let delegate = MeetingBarApp(testOptions: testOptions, fixture: try UITestFixture())
+        run(delegate)
+    }
+
+    private static func run(_ delegate: MeetingBarApp) {
         let app = NSApplication.shared
-        let delegate = MeetingBarApp()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        do {
-            try LocalStore.removeLegacyDismissals()
-        } catch {
-            NSLog("Could not remove legacy Meeting Bar data: %@", error.localizedDescription)
-        }
-        if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
-            updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        if testOptions == nil {
+            do {
+                try LocalStore.removeLegacyDismissals()
+            } catch {
+                NSLog("Could not remove legacy Meeting Bar data: %@", error.localizedDescription)
+            }
+            if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
+                updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+            }
         }
 
         // Own the popover size so it can shrink when the visible SwiftUI content changes.
-        let panel = MenuPanel(model: model, updater: updater)
+        let panel = MenuPanel(model: model, updater: updater, showPresets: testOptions?.showPresets == true)
             .frame(width: 440)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
@@ -36,16 +56,67 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate {
             }
             .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         let host = NSHostingController(rootView: panel)
-        popover.behavior = .transient
+        let size = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
+        if testOptions?.snapshotOnly == true, let file = testOptions?.screenshot {
+            let frame = NSRect(origin: .zero, size: size)
+            let backingWindow = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            backingWindow.contentViewController = host
+            backingWindow.setContentSize(size)
+            host.view.frame = frame
+            do {
+                try UITestOptions.capture(host.view, to: file)
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
+                exit(EXIT_FAILURE)
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        if testOptions != nil {
+            popover.behavior = .applicationDefined
+            popover.animates = false
+            popover.delegate = self
+        } else {
+            popover.behavior = .transient
+        }
         popover.hasFullSizeContent = true
         popover.contentViewController = host
-        popover.contentSize = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
+        popover.contentSize = size
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.autosaveName = "MeetingBar"
+        if testOptions == nil { statusItem.autosaveName = "MeetingBar" }
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
         statusItem.button?.image = NSImage(systemSymbolName: "video", accessibilityDescription: "Meeting Bar")
+        statusItem.button?.setAccessibilityIdentifier("app.status")
+
+        if testOptions != nil {
+            if testOptions?.screenshot != nil {
+                signal(SIGUSR1, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+                source.setEventHandler { [weak self] in self?.capturePopover() }
+                source.resume()
+                screenshotSignal = source
+            }
+            DispatchQueue.main.async { [weak self] in self?.togglePopover() }
+        }
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        capturePopover()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
+    }
+
+    private func capturePopover() {
+        guard let file = testOptions?.screenshot, let view = popover.contentViewController?.view, popover.isShown else {
+            return
+        }
+        do { try UITestOptions.capture(view, to: file) }
+        catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)) }
     }
 
     @objc private func togglePopover() {
@@ -62,11 +133,24 @@ private struct MenuPanel: View {
     enum Page: String, CaseIterable {
         case create = "New meeting"
         case presets = "Invite presets"
+
+        var accessibilityID: String {
+            switch self {
+            case .create: "navigation.new-meeting"
+            case .presets: "navigation.invite-presets"
+            }
+        }
     }
 
     let model: MenuModel
     let updater: SPUStandardUpdaterController?
-    @State private var page: Page = .create
+    @State private var page: Page
+
+    init(model: MenuModel, updater: SPUStandardUpdaterController?, showPresets: Bool) {
+        self.model = model
+        self.updater = updater
+        _page = State(initialValue: showPresets ? .presets : .create)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -77,17 +161,23 @@ private struct MenuPanel: View {
                 Menu {
                     if model.username != nil {
                         Button("Sign in again…") { Task { await model.signIn() } }
+                            .accessibilityIdentifier("account.sign-in-again")
                             .disabled(model.busy)
                         Button("Sign out") { Task { await model.signOut() } }
+                            .accessibilityIdentifier("account.sign-out")
                             .disabled(model.busy)
                     }
                     if let updater {
                         Button("Check for Updates…") { updater.checkForUpdates(nil) }
+                            .accessibilityIdentifier("settings.check-for-updates")
                     }
-                    Button("Quit Meeting Bar") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                    Button("Quit Meeting Bar") { NSApp.terminate(nil) }
+                        .keyboardShortcut("q")
+                        .accessibilityIdentifier("settings.quit")
                 } label: {
                     Image(systemName: "gearshape").accessibilityLabel("Meeting Bar options")
                 }
+                .accessibilityIdentifier("settings.open")
                 .fixedSize()
             }
             if let username = model.username {
@@ -95,9 +185,10 @@ private struct MenuPanel: View {
                     Text(name).font(.subheadline)
                 }
                 Text(username).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("account.username")
                 Picker("View", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { page in
-                        Text(page.rawValue).tag(page)
+                        Text(page.rawValue).tag(page).accessibilityIdentifier(page.accessibilityID)
                     }
                 }
                 .labelsHidden()
@@ -115,11 +206,13 @@ private struct MenuPanel: View {
             } else {
                 Button("Sign in with Microsoft") { Task { await model.signIn() } }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("account.sign-in")
                     .disabled(model.busy)
             }
 
             if let notice = model.notice {
                 Text(notice).font(.callout).textSelection(.enabled)
+                    .accessibilityIdentifier("app.notice")
             }
         }
         .padding(16)
@@ -138,46 +231,44 @@ private struct CreatePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Meeting title", text: $title)
+                .accessibilityIdentifier("meeting.title")
             HStack {
                 DatePicker("Start", selection: $start, displayedComponents: [.date, .hourAndMinute])
+                    .accessibilityIdentifier("meeting.start")
                 Spacer()
                 TextField("Minutes", value: $duration, format: .number)
                     .frame(width: 48)
                     .accessibilityLabel("Duration in minutes")
+                    .accessibilityIdentifier("meeting.duration")
                 Text("min")
             }
             Menu("Add preset", systemImage: "person.2") {
                 ForEach(model.presets) { preset in
                     Button(preset.name) { selection.add(.preset(preset)) }
+                        .accessibilityIdentifier("meeting.add-preset.\(preset.id)")
                         .disabled(selection.chips.contains { $0.id == .preset(preset.id) })
                 }
             }
+            .accessibilityIdentifier("meeting.add-preset")
             .disabled(model.presets.isEmpty)
             .help(model.presets.isEmpty ? "Save a preset in Invite presets first." : "Add the people from an invite preset.")
             .fixedSize()
-            PeoplePicker(model: model, selection: $selection)
-            HStack(spacing: 16) {
-                Toggle("Video aufzeichnen", isOn: Binding(
-                    get: { recordingMode != .off },
-                    set: { recordingMode = $0 ? .videoOnly : .off }
-                ))
-                Toggle("Transkript aufzeichnen", isOn: Binding(
-                    get: { recordingMode == .videoAndTranscript },
-                    set: { recordingMode = $0 ? .videoAndTranscript : .videoOnly }
-                ))
-                .disabled(recordingMode == .off)
-            }
+            PeoplePicker(model: model, selection: $selection, accessibilityScope: "attendees")
+            Toggle("Automatisch aufzeichnen & transkribieren", isOn: Binding(
+                get: { recordingMode == .videoAndTranscript },
+                set: { recordingMode = $0 ? .videoAndTranscript : .off }
+            ))
             .toggleStyle(.checkbox)
-            if recordingMode == .off {
-                Text("Für die automatische Transkription muss die Videoaufzeichnung aktiviert sein.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .accessibilityIdentifier("meeting.record-automatically")
+            Text("Teams startet die Transkription mit der Aufzeichnung, sofern die Richtlinie es erlaubt.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             HStack {
                 let attendees = selection.people
                 Text(attendees.isEmpty ? "Only you" : "\(attendees.count) \(attendees.count == 1 ? "attendee" : "attendees")")
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("meeting.attendee-count")
                 Spacer()
                 Button("Create Teams meeting") {
                     let draft = MeetingDraft(title: title, start: start, duration: duration, people: attendees,
@@ -191,6 +282,7 @@ private struct CreatePanel: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("meeting.create")
                 .disabled(model.busy || model.pending != nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let pending = model.pending {
@@ -198,8 +290,10 @@ private struct CreatePanel: View {
                     Text("Meeting created. Recording settings still need confirmation.")
                     HStack {
                         Button("Retry recording") { Task { await model.retryRecording() } }
+                            .accessibilityIdentifier("meeting.retry-recording")
                             .disabled(model.busy)
                         Button("Clear") { model.pending = nil; model.notice = nil }
+                            .accessibilityIdentifier("meeting.clear-pending")
                             .disabled(model.busy)
                         if let url = pending.joinURL { Link("Open Teams", destination: url) }
                     }
@@ -207,20 +301,23 @@ private struct CreatePanel: View {
             }
             if let result = model.created {
                 HStack {
-                    switch result.recordingMode {
-                    case .videoAndTranscript:
-                        Label("Recording and transcription enabled", systemImage: "checkmark.circle")
-                    case .videoOnly:
-                        Label("Video recording enabled", systemImage: "checkmark.circle")
-                    case .off:
-                        Label("Automatic recording off", systemImage: "checkmark.circle")
+                    Group {
+                        switch result.recordingMode {
+                        case .videoAndTranscript:
+                            Label("Recording and transcription enabled", systemImage: "checkmark.circle")
+                        case .off:
+                            Label("Automatic recording off", systemImage: "checkmark.circle")
+                        }
                     }
+                    .accessibilityIdentifier("meeting.created")
                     Spacer()
                     Link("Open Teams", destination: result.joinURL)
+                        .accessibilityIdentifier("meeting.join")
                     Button("Copy link") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(result.joinURL.absoluteString, forType: .string)
                     }
+                    .accessibilityIdentifier("meeting.copy-link")
                 }
             }
         }
@@ -247,13 +344,17 @@ private struct PresetsPanel: View {
                 }
             )) {
                 Text("New preset").tag(nil as String?)
+                    .accessibilityIdentifier("presets.new")
                 ForEach(model.presets) { preset in
                     Text(preset.name).tag(Optional(preset.id))
+                        .accessibilityIdentifier("presets.edit.\(preset.id)")
                 }
             }
+            .accessibilityIdentifier("presets.saved")
             .disabled(model.busy || model.presets.isEmpty)
             TextField("Preset name", text: $name)
-            PeoplePicker(model: model, selection: $selection)
+                .accessibilityIdentifier("presets.name")
+            PeoplePicker(model: model, selection: $selection, accessibilityScope: "presets.people")
                 .id(editing?.id)
             HStack {
                 Button(editing == nil ? "Save preset" : "Save changes") {
@@ -267,6 +368,7 @@ private struct PresetsPanel: View {
                     } catch { self.error = error.localizedDescription }
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("presets.save")
                 if let editing {
                     Button("Delete preset", role: .destructive) {
                         Task {
@@ -274,6 +376,7 @@ private struct PresetsPanel: View {
                             if model.notice == nil { reset() }
                         }
                     }
+                    .accessibilityIdentifier("presets.delete")
                 }
             }
             .disabled(model.busy)

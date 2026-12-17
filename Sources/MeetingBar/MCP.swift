@@ -13,8 +13,9 @@ enum MCP {
                 "description": "ISO 8601 with an offset, or local HH:mm, tomorrow HH:mm or yyyy-MM-dd HH:mm.",
              ], "duration": ["type": "integer", "minimum": 1, "maximum": 1440, "default": 30],
               "attendees": stringArray, "presets": stringArray,
-              "record_video": ["type": "boolean", "default": true, "description": "Automatically record video."],
-              "record_transcript": ["type": "boolean", "default": true, "description": "Automatically transcribe. Requires record_video."],
+              "record_automatically": ["type": "boolean", "default": true, "description": "Automatically start recording and transcription together."],
+              "record_video": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
+              "record_transcript": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
              ], ["title", "start"],
              annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false]),
     ]
