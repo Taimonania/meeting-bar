@@ -36,6 +36,14 @@ For an MCP client with a local stdio server configuration:
 }
 ```
 
+For Codex, add this block to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.meeting-bar]
+command = "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
+args = ["mcp"]
+```
+
 ## Microsoft Entra consent
 
 Meeting Bar defaults to a public multitenant app registration for Microsoft 365 work and school accounts. It uses delegated Microsoft Graph permissions: `Calendars.ReadWrite` for calendar invitations and scanning, `OnlineMeetings.ReadWrite` for recording options, and `User.ReadBasic.All` for directory search. Teams and Exchange Online availability and organization policy still apply. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
