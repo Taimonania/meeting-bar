@@ -105,15 +105,28 @@ private actor FakeGraph {
     }
 }
 
+private func recoversOnlyUnambiguousAccountsUnlessSignedOut() throws {
+    let first = CachedAccountSelection(accountID: "one", tenantID: UUID())
+    let otherAccount = CachedAccountSelection(accountID: "two", tenantID: first.tenantID)
+    let otherTenant = CachedAccountSelection(accountID: "one", tenantID: UUID())
+    try expect(CachedAccountSelection.recover([], disabled: false) == nil)
+    try expect(CachedAccountSelection.recover([first], disabled: false) == first)
+    try expect(CachedAccountSelection.recover([first, first], disabled: false) == first)
+    try expect(CachedAccountSelection.recover([first, otherAccount], disabled: false) == nil)
+    try expect(CachedAccountSelection.recover([first, otherTenant], disabled: false) == nil)
+    try expect(CachedAccountSelection.recover([first], disabled: true) == nil)
+}
+
 @main
 struct MeetingCoreChecks {
     static func main() async throws {
+        try recoversOnlyUnambiguousAccountsUnlessSignedOut()
         try parsesLocalTimeAndRejectsMissingHour()
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
         try await createsTeamsEventAndConfirmsRecording()
         try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
         try await scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting()
-        print("Five Meeting Core checks passed.")
+        print("Six Meeting Core checks passed.")
     }
 }
 

@@ -6,6 +6,8 @@ import Observation
 @Observable
 final class MenuModel {
     var username: String?
+    var displayName: String?
+    var restoring = true
     var presets: [Preset] = []
     var meetings: [ScannerMeeting] = []
     var unavailable = 0
@@ -21,9 +23,9 @@ final class MenuModel {
     init() {
         do {
             auth = try Authentication()
-            username = auth?.username
         } catch { notice = Authentication.message(error) }
         Task { [weak self] in
+            await self?.restoreSession()
             await self?.loadPresets()
             while !Task.isCancelled {
                 await self?.scan()
@@ -34,9 +36,27 @@ final class MenuModel {
         }
     }
 
+    private func restoreSession() async {
+        defer { restoring = false }
+        do {
+            let authenticated = try await session()
+            username = authenticated.username
+            displayName = auth?.displayName
+        } catch { /* Silent restoration leaves the sign-in action available. */ }
+    }
+
     private func session() async throws -> Session {
         guard let auth else { throw MeetingError.message("Meeting Bar needs its Entra configuration.") }
-        return try await auth.session()
+        let current = accountGeneration
+        do { return try await auth.session() }
+        catch {
+            if current == accountGeneration {
+                username = nil
+                displayName = nil
+                resetAccountState()
+            }
+            throw error
+        }
     }
 
     func signIn() async {
@@ -44,7 +64,9 @@ final class MenuModel {
             if auth == nil { auth = try Authentication() }
             try await auth?.signIn()
             resetAccountState()
-            username = auth?.username
+            let authenticated = try await session()
+            username = authenticated.username
+            displayName = auth?.displayName
             guard username != nil else { throw MeetingError.message("The Microsoft account could not be read from Keychain.") }
             await loadPresets()
             await scan()
@@ -55,6 +77,7 @@ final class MenuModel {
         await action {
             try auth?.signOut()
             username = nil
+            displayName = nil
             resetAccountState()
         }
     }

@@ -56,6 +56,9 @@ private struct MenuPanel: View {
                 .fixedSize()
             }
             if let username = model.username {
+                if let name = model.displayName, !name.isEmpty {
+                    Text(name).font(.subheadline)
+                }
                 Text(username).font(.caption).foregroundStyle(.secondary)
                 Picker("View", selection: $page) {
                     ForEach(Page.allCases, id: \.self) { page in
@@ -74,6 +77,8 @@ private struct MenuPanel: View {
                     }
                 }
                 .id(model.accountGeneration)
+            } else if model.restoring {
+                ProgressView("Checking Microsoft sign-in…").controlSize(.small)
             } else {
                 Button("Sign in with Microsoft") { Task { await model.signIn() } }
                     .buttonStyle(.borderedProminent)

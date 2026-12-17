@@ -24,15 +24,15 @@ final class Authentication {
         }
     }
 
-    private struct SelectedAccount: Codable, Sendable {
-        let accountID: String
-        let tenantID: UUID
-    }
+    private typealias SelectedAccount = CachedAccountSelection
 
     private let app: MSALPublicClientApplication
     private let authority: MSALAADAuthority
     private let configuration: Configuration
-    private let defaults = UserDefaults(suiteName: "com.taimonania.meetingbar")
+    private let defaults = UserDefaults.standard
+    private var recoveryDisabledKey: String { "\(selectionKey).recoveryDisabled" }
+    private(set) var displayName: String?
+    private var generation = 0
     private static let scopes = ["Calendars.ReadWrite", "OnlineMeetings.ReadWrite", "User.ReadBasic.All"]
 
     init() throws {
@@ -72,7 +72,7 @@ final class Authentication {
     }
 
     private var selection: SelectedAccount? {
-        guard let data = defaults?.data(forKey: selectionKey) else { return nil }
+        guard let data = defaults.data(forKey: selectionKey) else { return nil }
         return try? JSONDecoder().decode(SelectedAccount.self, from: data)
     }
 
@@ -85,6 +85,26 @@ final class Authentication {
         return try? cachedAccount(selection.accountID)?.username
     }
 
+    // Only migrate an unambiguous MSAL identity; never guess between organizations.
+    private func resolveSelection() throws -> SelectedAccount? {
+        if let selection { return selection }
+        guard !defaults.bool(forKey: recoveryDisabledKey) else { return nil }
+        let candidates = try app.allAccounts().flatMap { account -> [SelectedAccount] in
+            guard let id = account.identifier else { return [] }
+            return (account.tenantProfiles ?? []).compactMap { profile in
+                guard let raw = profile.tenantId, let tenant = UUID(uuidString: raw),
+                      configuration.tenantID == nil || configuration.tenantID == tenant else { return nil }
+                return SelectedAccount(accountID: id, tenantID: tenant)
+            }
+        }
+        return SelectedAccount.recover(candidates, disabled: defaults.bool(forKey: recoveryDisabledKey))
+    }
+
+    private func save(_ selected: SelectedAccount) throws {
+        defaults.set(try JSONEncoder().encode(selected), forKey: selectionKey)
+        defaults.removeObject(forKey: recoveryDisabledKey)
+    }
+
     static func message(_ error: Error) -> String {
         let value = error as NSError
         guard value.domain == MSALErrorDomain else { return error.localizedDescription }
@@ -94,13 +114,17 @@ final class Authentication {
     }
 
     func signIn() async throws {
+        generation += 1
         let controller = NSHostingController(rootView:
-            Text("Complete sign-in in the Microsoft window.").padding(24)
+            Text("Complete sign-in in the Microsoft window.")
+                .frame(width: 420, height: 120)
         )
         let window = NSWindow(contentViewController: controller)
         window.title = "Sign in to Meeting Bar"
         window.styleMask = [.titled]
         window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 420, height: 120))
+        controller.view.frame = NSRect(x: 0, y: 0, width: 420, height: 120)
         window.center()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -125,29 +149,42 @@ final class Authentication {
         guard configuration.tenantID == nil || configuration.tenantID == selected.tenantID else {
             throw MeetingError.message("Sign in to the organization configured for Meeting Bar.")
         }
-        defaults?.set(try JSONEncoder().encode(selected), forKey: selectionKey)
+        try save(selected)
     }
 
     func signOut() throws {
+        generation += 1
         if let selection, let account = try cachedAccount(selection.accountID) {
             try app.remove(account)
         }
-        defaults?.removeObject(forKey: selectionKey)
+        defaults.removeObject(forKey: selectionKey)
+        defaults.set(true, forKey: recoveryDisabledKey)
+        displayName = nil
     }
 
     func session() async throws -> Session {
-        guard let selection, let account = try cachedAccount(selection.accountID) else {
+        guard let selection = try resolveSelection(), let account = try cachedAccount(selection.accountID) else {
             throw MeetingError.message("Sign in with your Microsoft 365 work or school account from the Meeting Bar menu first.")
         }
+        let currentGeneration = generation
         let parameters = MSALSilentTokenParameters(scopes: Self.scopes, account: account)
         parameters.authority = try Self.authority(for: selection.tenantID)
-        let token = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+        let token = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MSALResult, Error>) in
             app.acquireTokenSilent(with: parameters) { result, error in
-                if let token = result?.accessToken { continuation.resume(returning: token) }
+                if let result, !result.accessToken.isEmpty { continuation.resume(returning: result) }
                 else { continuation.resume(throwing: error ?? MeetingError.message("Microsoft did not return an access token.")) }
             }
         }
-        let http = GraphHTTP(token: token)
+        guard let rawTenant = token.tenantProfile.tenantId,
+              UUID(uuidString: rawTenant) == selection.tenantID else {
+            throw MeetingError.message("Microsoft returned a different organization. Sign in again.")
+        }
+        guard currentGeneration == generation else {
+            throw MeetingError.message("The Microsoft account changed. Try again.")
+        }
+        try save(selection)
+        displayName = token.tenantProfile.claims?["name"] as? String
+        let http = GraphHTTP(token: token.accessToken)
         return Session(service: MeetingService(send: http.send),
                        store: LocalStore(account: "\(configuration.clientID)/\(selection.tenantID)/\(selection.accountID)"),
                        username: account.username ?? "")
