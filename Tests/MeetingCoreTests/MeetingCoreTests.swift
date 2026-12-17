@@ -25,6 +25,57 @@ private func resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates() throws {
     try expectMeetingError { try Preset.resolve(["missing"], in: presets) }
 }
 
+private func attendeeSelectionKeepsOverlappingSourcesUntilTheyAreRemoved() throws {
+    let a = Person(name: "Alice", email: "Alice@example.org")
+    let b = Person(name: "Bob", email: "bob@example.org")
+    let c = Person(name: "Charlie", email: "charlie@example.org")
+    let alias = Person(name: "Alice Alias", email: "alice@example.org")
+    let team = try Preset(name: "Team", people: [alias, b])
+    let another = try Preset(name: "Another team", people: [b, c])
+
+    var selection = PeopleSelection()
+    selection.add(.person(a))
+    selection.add(.person(alias))
+    selection.add(.preset(team))
+    selection.add(.preset(team))
+    selection.add(.preset(another))
+    try expect(selection.chips.map(\.id) == [.person(a.id), .preset(team.id), .preset(another.id)])
+    try expect(selection.people == [a, b, c])
+
+    selection.remove(.preset(team))
+    try expect(selection.people == [a, b, c])
+    try expect(selection.removeLast())
+    try expect(selection.people == [a])
+
+    selection.add(.preset(team))
+    selection.remove(.person(alias))
+    try expect(selection.people == [alias, b])
+    try expect(selection.removeLast())
+    try expect(selection.people.isEmpty)
+    try expect(!selection.removeLast())
+}
+
+private func removesLegacyDismissalsWithoutChangingPresets() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let files = FileManager.default
+    defer { try? files.removeItem(at: base) }
+    try LocalStore.removeLegacyDismissals(base: base)
+    try expect(!files.fileExists(atPath: base.path))
+
+    let store = LocalStore(account: "test", base: base)
+    try store.savePreset(Preset(name: "Keep", people: [.init(name: "Alice", email: "a@example.org")]))
+    let account = try required(files.contentsOfDirectory(at: base, includingPropertiesForKeys: nil).first)
+    let legacy = account.appending(path: "dismissals.json")
+    let unrelated = base.appending(path: "dismissals.json")
+    try Data("{}".utf8).write(to: legacy)
+    try Data("{}".utf8).write(to: unrelated)
+    try LocalStore.removeLegacyDismissals(base: base)
+    try LocalStore.removeLegacyDismissals(base: base)
+    try expect(!files.fileExists(atPath: legacy.path))
+    try expect(files.fileExists(atPath: unrelated.path))
+    try expect(try store.presets().map(\.name) == ["Keep"])
+}
+
 private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
     let fake = FakeGraph([
         #"{"value":[{"displayName":"O'Neil","mail":null,"userPrincipalName":"one@example.org"},{"displayName":"Duplicate","mail":"ONE@example.org"},{"displayName":"No address"}]}"#,
@@ -104,28 +155,22 @@ private func keepsEventIDOnFailedConfirmationAndSmokeTestDeletes() async throws 
     try expect(requests.last?.path == ["me", "events", "event-1"])
 }
 
-private func scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting() async throws {
-    let upcoming = #"{"id":"event-1","subject":"Outlook meeting","start":{"dateTime":"2027-01-01T10:00:00.0000000","timeZone":"UTC"},"isOrganizer":true,"onlineMeetingProvider":"teamsForBusiness","onlineMeeting":{"joinUrl":"https://teams.microsoft.com/example"}}"#
-    let attendee = upcoming.replacingOccurrences(of: #""isOrganizer":true"#, with: #""isOrganizer":false"#)
-    let fake = FakeGraph([
-        #"{"value":[\#(attendee)],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?skip=1"}"#,
-        #"{"value":[\#(upcoming)]}"#,
-        onlineOff,
-    ])
+private func retriesRecordingWithoutPostingAnotherEvent() async throws {
+    let createdEvent = #"{"id":"event-1","start":{"dateTime":"2027-01-01T10:00:00","timeZone":"UTC"},"onlineMeeting":{"joinUrl":"https://teams.microsoft.com/example"}}"#
+    let fake = FakeGraph([createdEvent, onlineOff, #"{}"#, onlineOff,
+                          createdEvent, onlineOff, #"{}"#, onlineOn])
     let service = MeetingService(send: { try await fake.send($0) }, now: { now })
-    let scans = try await service.scan()
-    try expect(scans.meetings.map(\.id) == ["event-1"])
-    try expect(scans.unavailable == 0)
-    let scanRequests = await fake.requests
-    try expect(scanRequests.map(\.method) == ["GET", "GET", "GET"])
-    let projection = try required(scanRequests.first?.query.first { $0.name == "$select" }?.value)
-    // Real calendarView responses need this field to include Teams metadata.
-    try expect(Set(projection.split(separator: ",")).isSuperset(of: ["isOnlineMeeting", "onlineMeetingProvider", "onlineMeeting"]))
-    try expect(scanRequests[1].nextPage?.absoluteString == "https://graph.microsoft.com/v1.0/me/calendarView?skip=1")
-    let enable = FakeGraph([upcoming, onlineOff, #"{}"#, onlineOn])
-    let enabled = try await MeetingService(send: { try await enable.send($0) }, now: { now }).enable(eventID: "event-1")
-    try expect(enabled.recordAutomatically)
-    try expect(await enable.requests.map(\.method) == ["GET", "GET", "PATCH", "GET"])
+    let draft = MeetingDraft(title: "Test", start: now.addingTimeInterval(3600), duration: 30, people: [])
+    do {
+        _ = try await service.create(draft)
+        throw TestFailure("Expected unconfirmed recording")
+    } catch let pending as RecordingPending {
+        let result = try await service.retryRecording(pending)
+        try expect(result.recordAutomatically)
+    }
+    let requests = await fake.requests
+    try expect(requests.map(\.method) == ["POST", "GET", "PATCH", "GET", "GET", "GET", "PATCH", "GET"])
+    try expect(requests[4].path == ["me", "events", "event-1"])
 }
 
 private let event = #"{"id":"event-1","onlineMeeting":{"joinUrl":"https://teams.microsoft.com/l/meetup-join/test%2Fvalue?x=a+b&y=2"}}"#
@@ -165,12 +210,14 @@ struct MeetingCoreChecks {
         try recoversOnlyUnambiguousAccountsUnlessSignedOut()
         try parsesLocalTimeAndRejectsMissingHour()
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
+        try attendeeSelectionKeepsOverlappingSourcesUntilTheyAreRemoved()
+        try removesLegacyDismissalsWithoutChangingPresets()
         try await createsTeamsEventAndConfirmsRecording()
         try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
-        try await scansOwnedUpcomingMeetingsAcrossPagesWithoutWriting()
+        try await retriesRecordingWithoutPostingAnotherEvent()
         try await searchesDirectoryUsingEscapedPrefixFilters()
         try persistsPresetEditsAndDeletesForTheSameAccount()
-        print("Eight Meeting Core checks passed.")
+        print("Ten Meeting Core checks passed.")
     }
 }
 

@@ -9,14 +9,10 @@ final class MenuModel {
     var displayName: String?
     var restoring = true
     var presets: [Preset] = []
-    var meetings: [ScannerMeeting] = []
-    var unavailable = 0
     var notice: String?
-    var scanError: String?
     var created: CreatedMeeting?
     var pending: RecordingPending?
     var busy = false
-    var scanning = false
     private(set) var accountGeneration = 0
     private var auth: Authentication?
 
@@ -27,12 +23,6 @@ final class MenuModel {
         Task { [weak self] in
             await self?.restoreSession()
             await self?.loadPresets()
-            while !Task.isCancelled {
-                await self?.scan()
-                do { try await Task.sleep(for: .seconds(300)) }
-                catch { return }
-                if self == nil { return }
-            }
         }
     }
 
@@ -69,7 +59,6 @@ final class MenuModel {
             displayName = auth?.displayName
             guard username != nil else { throw MeetingError.message("The Microsoft account could not be read from Keychain.") }
             await loadPresets()
-            await scan()
         }
     }
 
@@ -85,12 +74,8 @@ final class MenuModel {
     private func resetAccountState() {
         accountGeneration += 1
         presets = []
-        meetings = []
-        unavailable = 0
-        scanError = nil
         created = nil
         pending = nil
-        scanning = false
     }
 
     func search(_ query: String) async throws -> [Person] {
@@ -109,41 +94,11 @@ final class MenuModel {
         }
     }
 
-    func enable(_ id: String) async {
+    func retryRecording() async {
+        guard let pending else { return }
         await action {
-            let fromCreate = pending?.eventID == id
-            let result = try await session().service.enable(eventID: id)
-            meetings.removeAll { $0.id == id }
-            if fromCreate {
-                pending = nil
-                created = result
-            } else {
-                notice = "Automatic recording enabled."
-            }
-        }
-    }
-
-    func dismiss(_ meeting: ScannerMeeting) async {
-        await action {
-            try await session().store.dismiss(meeting)
-            meetings.removeAll { $0.id == meeting.id }
-        }
-    }
-
-    func scan() async {
-        guard username != nil, !scanning else { return }
-        let current = accountGeneration
-        scanning = true
-        defer { if current == accountGeneration { scanning = false } }
-        do {
-            let result = try await session().scan()
-            guard current == accountGeneration else { return }
-            meetings = result.meetings
-            unavailable = result.unavailable
-            scanError = nil
-        } catch {
-            guard current == accountGeneration else { return }
-            scanError = Authentication.message(error)
+            created = try await session().service.retryRecording(pending)
+            self.pending = nil
         }
     }
 

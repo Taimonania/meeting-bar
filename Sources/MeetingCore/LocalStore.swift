@@ -2,11 +2,13 @@ import CryptoKit
 import Foundation
 
 public struct LocalStore: Sendable {
+    private static let defaultBase = URL.applicationSupportDirectory.appending(path: "Meeting Bar")
+
     private let directory: URL
 
-    public init(account: String, base: URL = URL.applicationSupportDirectory.appending(path: "Meeting Bar")) {
+    public init(account: String, base: URL? = nil) {
         let hash = SHA256.hash(data: Data(account.utf8)).map { String(format: "%02x", $0) }.joined()
-        directory = base.appending(path: hash, directoryHint: .isDirectory)
+        directory = (base ?? Self.defaultBase).appending(path: hash, directoryHint: .isDirectory)
     }
 
     public func presets() throws -> [Preset] {
@@ -24,15 +26,30 @@ public struct LocalStore: Sendable {
         try save(presets().filter { $0.id != id }, as: "presets")
     }
 
-    public func dismiss(_ meeting: ScannerMeeting, now: Date = .now) throws {
-        var values = try dismissals(now: now)
-        values[meeting.id] = meeting.start
-        try save(values, as: "dismissals")
-    }
-
-    public func dismissals(now: Date = .now) throws -> [String: Date] {
-        let values: [String: Date] = try read("dismissals", default: [:])
-        return values.filter { $0.value > now }
+    public static func removeLegacyDismissals(base: URL? = nil) throws {
+        let files = FileManager.default
+        let directories: [URL]
+        do {
+            directories = try files.contentsOfDirectory(at: base ?? defaultBase,
+                                                        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        }
+        for directory in directories where directory.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil {
+            let properties = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard properties.isDirectory == true, properties.isSymbolicLink != true else { continue }
+            let legacy = directory.appending(path: "dismissals.json")
+            do {
+                let properties = try legacy.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                if properties.isRegularFile == true, properties.isSymbolicLink != true {
+                    try files.removeItem(at: legacy)
+                }
+            } catch CocoaError.fileReadNoSuchFile {
+                continue
+            } catch CocoaError.fileNoSuchFile {
+                continue
+            }
+        }
     }
 
     private func read<T: Decodable>(_ name: String, default fallback: T) throws -> T {
