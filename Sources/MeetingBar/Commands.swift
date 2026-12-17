@@ -1,0 +1,120 @@
+import Darwin
+import Foundation
+import MeetingCore
+
+@main
+struct MeetingBarEntry {
+    @MainActor
+    static func main() {
+        let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+        guard !arguments.isEmpty else {
+            MeetingBarApp.main()
+            return
+        }
+        Task { @MainActor in
+            do {
+                try await Commands.run(Array(arguments))
+                exit(EXIT_SUCCESS)
+            } catch {
+                FileHandle.standardError.write(Data((Authentication.message(error) + "\n").utf8))
+                exit(EXIT_FAILURE)
+            }
+        }
+        dispatchMain()
+    }
+}
+
+@MainActor
+enum Commands {
+    static let help = """
+    Meeting Bar
+      create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]...
+      search NAME
+      presets
+      scan
+      enable EVENT_ID
+      mcp
+      smoke-test EXPECTED_SIGN_IN_EMAIL
+    TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
+    Sign in from the Meeting Bar menu before making Graph calls.
+    """
+
+    static func run(_ arguments: [String]) async throws {
+        let positional = Array(arguments.dropFirst())
+        switch arguments.first {
+        case "help", "--help", "-h": print(help)
+        case "mcp":
+            try require(positional, count: 0)
+            await MCP.run()
+        case "create":
+            let input = try parseCreate(positional)
+            let result = try await Authentication().session().create(input)
+            try output(result)
+        case "search":
+            try require(positional, count: 1)
+            try await output(Authentication().session().service.search(positional[0]))
+        case "presets":
+            try require(positional, count: 0)
+            try await output(Authentication().session().store.presets())
+        case "scan":
+            try require(positional, count: 0)
+            try await output(Authentication().session().scan())
+        case "enable":
+            try require(positional, count: 1)
+            let result = try await Authentication().session().service.enable(eventID: positional[0])
+            try output(result)
+        case "smoke-test":
+            try require(positional, count: 1)
+            let session = try await Authentication().session()
+            guard Person.isAddress(session.username),
+                  session.username.caseInsensitiveCompare(positional[0]) == .orderedSame else {
+                throw MeetingError.message("The smoke-test address must match the signed-in account.")
+            }
+            let organizer = Person(name: session.username, email: session.username)
+            let result = try await session.service.smokeTest(organizer: organizer)
+            try output(SmokeOutput(verified: result.recordAutomatically, deleted: true))
+        default: throw MeetingError.message(help)
+        }
+    }
+
+    private static func require(_ values: [String], count: Int) throws {
+        guard values.count == count else { throw MeetingError.message(help) }
+    }
+
+    static func parseCreate(_ args: [String]) throws -> CreateInput {
+        guard args.count.isMultiple(of: 2) else { throw MeetingError.message(help) }
+        var values: [String: [String]] = [:]
+        for index in stride(from: 0, to: args.count, by: 2) {
+            let option = args[index]
+            guard ["--title", "--duration", "--start", "--attendee", "--preset"].contains(option),
+                  !args[index + 1].hasPrefix("--") else {
+                throw MeetingError.message(help)
+            }
+            values[option, default: []].append(args[index + 1])
+        }
+        guard let titles = values["--title"], titles.count == 1,
+              let starts = values["--start"], starts.count == 1 else { throw MeetingError.message(help) }
+        let duration = values["--duration"] ?? ["30"]
+        guard duration.count == 1, let minutes = Int(duration[0]), (1...1440).contains(minutes) else {
+            throw MeetingError.message("Duration must be a whole number between 1 and 1,440 minutes.")
+        }
+        return CreateInput(title: titles[0], start: starts[0], duration: minutes,
+                           attendees: values["--attendee"], presets: values["--preset"])
+    }
+
+    static func json<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+
+    private static func output<T: Encodable>(_ value: T) throws {
+        print(String(decoding: try json(value), as: UTF8.self))
+    }
+
+    private struct SmokeOutput: Encodable {
+        let verified: Bool
+        let deleted: Bool
+    }
+}
