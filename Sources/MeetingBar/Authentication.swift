@@ -110,7 +110,7 @@ final class Authentication {
 
         let web = MSALWebviewParameters(authPresentationViewController: controller)
         let parameters = MSALInteractiveTokenParameters(scopes: Self.scopes, webviewParameters: web)
-        parameters.promptType = .selectAccount
+        parameters.promptType = username == nil ? .default : .selectAccount
         parameters.authority = authority
         let selected = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<SelectedAccount, Error>) in
             app.acquireToken(with: parameters) { result, error in
