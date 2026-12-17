@@ -28,12 +28,13 @@ struct MeetingBarEntry {
 enum Commands {
     static let help = """
     Meeting Bar
-      create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]...
+      create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-video true|false] [--record-transcript true|false]
       search NAME
       presets
       mcp
       smoke-test EXPECTED_SIGN_IN_EMAIL
     TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
+    Both recording flags default to true. For automatic capture off, set both flags to false.
     Sign in from the Meeting Bar menu before making Graph calls.
     """
 
@@ -77,7 +78,7 @@ enum Commands {
         var values: [String: [String]] = [:]
         for index in stride(from: 0, to: args.count, by: 2) {
             let option = args[index]
-            guard ["--title", "--duration", "--start", "--attendee", "--preset"].contains(option),
+            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-video", "--record-transcript"].contains(option),
                   !args[index + 1].hasPrefix("--") else {
                 throw MeetingError.message(help)
             }
@@ -90,7 +91,17 @@ enum Commands {
             throw MeetingError.message("Duration must be a whole number between 1 and 1,440 minutes.")
         }
         return CreateInput(title: titles[0], start: starts[0], duration: minutes,
-                           attendees: values["--attendee"], presets: values["--preset"])
+                           attendees: values["--attendee"], presets: values["--preset"],
+                           recordVideo: try recordingFlag("--record-video", in: values),
+                           recordTranscript: try recordingFlag("--record-transcript", in: values))
+    }
+
+    private static func recordingFlag(_ flag: String, in values: [String: [String]]) throws -> Bool? {
+        guard let arguments = values[flag] else { return nil }
+        guard arguments.count == 1, let value = arguments.first.flatMap(Bool.init) else {
+            throw MeetingError.message("Use \(flag) once with true or false.")
+        }
+        return value
     }
 
     static func json<T: Encodable>(_ value: T) throws -> Data {

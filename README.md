@@ -1,6 +1,6 @@
 # Meeting Bar
 
-Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It creates Teams calendar invitations with automatic recording enabled.
+Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It creates Teams calendar invitations with configurable automatic recording.
 
 ## Install from a team release
 
@@ -8,6 +8,8 @@ Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It crea
 2. Drag **Meeting Bar.app** to **Applications** and open it.
 3. Click the video icon in the menu bar and choose **Sign in with Microsoft**. Use your Microsoft 365 work or school account. If Microsoft asks for administrator approval, see the consent section below.
 4. Save groups under **Invite presets**. In **New meeting**, use **Add preset** or search for individual attendees. Remove entries with ×. In the people field, press Return to add the first match or a typed email. Press Delete with an empty field to remove the last chip.
+
+In **New meeting**, **Video aufzeichnen** and **Transkript aufzeichnen** are checked by default. Uncheck the transcript to record video only. Uncheck video to turn off automatic capture. Microsoft Graph does not expose a documented automatic transcript-only setting. With automatic capture off, existing manual permissions are preserved.
 
 ## CLI and MCP
 
@@ -18,9 +20,12 @@ meeting_bar="/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
 "$meeting_bar" search Michael
 "$meeting_bar" presets
 "$meeting_bar" create --title "AGS sync" --start "tomorrow 13:30" --duration 30 --preset "AGS Team"
+"$meeting_bar" create --title "No automatic capture" --start "tomorrow 14:30" --record-video false --record-transcript false
 ```
 
-A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify recording after it creates the calendar event, the command returns the event ID. Avoid repeating the create command because the calendar event already exists.
+A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify the recording settings after it creates the calendar event, the command returns the event ID. Avoid repeating the create command because the calendar event already exists.
+
+The CLI flags `--record-video` and `--record-transcript` accept `true` or `false`. The MCP `create_meeting` tool uses the Boolean parameters `record_video` and `record_transcript`. Both default to `true`. Set only the transcript option to `false` for video-only recording, or set both to `false` for automatic capture off.
 
 For an MCP client with a local stdio server configuration:
 

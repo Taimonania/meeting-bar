@@ -136,8 +136,50 @@ private func createsTeamsEventAndConfirmsRecording() async throws {
     try expect(try requests[1].url().absoluteString.contains("test%252Fvalue?x%3Da%2Bb%26y%3D2"))
     try expect(requests[3].path == ["me", "onlineMeetings", "online/id"])
     try expect(try requests[3].url().absoluteString.hasSuffix("online%2Fid"))
-    try expect(requests[3].body == Data(#"{"recordAutomatically":true}"#.utf8))
+    let settings = try JSONDecoder().decode([String: Bool].self, from: required(requests[3].body))
+    try expect(settings == ["recordAutomatically": true, "allowRecording": true, "allowTranscription": true])
+    try expect(created.recordingMode == .videoAndTranscript)
     try expect(requests[4].path == requests[3].path)
+}
+
+private func mapsRecordingModesAndChecksGraphReadBack() async throws {
+    try expect(try RecordingMode(video: true, transcript: true) == .videoAndTranscript)
+    try expect(try RecordingMode(video: true, transcript: false) == .videoOnly)
+    try expect(try RecordingMode(video: false, transcript: false) == .off)
+    try expectMeetingError { try RecordingMode(video: false, transcript: true) }
+
+    let videoOnly = #"{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":false}"#
+    let initiallyOn = #"{"value":[{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":true}]}"#
+    for (mode, initial, confirmed, expectedPatch) in [
+        (RecordingMode.videoOnly, onlineOff, videoOnly,
+         ["recordAutomatically": true, "allowRecording": true, "allowTranscription": false]),
+        (RecordingMode.off, initiallyOn,
+         #"{"id":"online/id","recordAutomatically":false,"allowRecording":true,"allowTranscription":true}"#,
+         ["recordAutomatically": false]),
+    ] {
+        let fake = FakeGraph([event, initial, #"{}"#, confirmed])
+        let service = MeetingService(send: { try await fake.send($0) }, now: { now })
+        let draft = MeetingDraft(title: "Test", start: now.addingTimeInterval(3600), duration: 30,
+                                 people: [], recordingMode: mode)
+        let result = try await service.create(draft)
+        try expect(result.recordingMode == mode)
+        try expect(result.recordAutomatically == (mode != .off))
+        let requests = await fake.requests
+        let patch = try JSONDecoder().decode([String: Bool].self, from: required(requests[2].body))
+        try expect(requests.map(\.method) == ["POST", "GET", "PATCH", "GET"])
+        try expect(patch == expectedPatch)
+    }
+
+    let fake = FakeGraph([event, onlineOff, #"{}"#, onlineOn])
+    let service = MeetingService(send: { try await fake.send($0) }, now: { now })
+    let draft = MeetingDraft(title: "Test", start: now.addingTimeInterval(3600), duration: 30,
+                             people: [], recordingMode: .videoOnly)
+    do {
+        _ = try await service.create(draft)
+        throw TestFailure("Expected mismatched transcription settings to remain pending")
+    } catch let pending as RecordingPending {
+        try expect(pending.recordingMode == .videoOnly)
+    }
 }
 
 private func keepsEventIDOnFailedConfirmationAndSmokeTestDeletes() async throws {
@@ -174,8 +216,8 @@ private func retriesRecordingWithoutPostingAnotherEvent() async throws {
 }
 
 private let event = #"{"id":"event-1","onlineMeeting":{"joinUrl":"https://teams.microsoft.com/l/meetup-join/test%2Fvalue?x=a+b&y=2"}}"#
-private let onlineOff = #"{"value":[{"id":"online/id","recordAutomatically":false}]}"#
-private let onlineOn = #"{"id":"online/id","recordAutomatically":true}"#
+private let onlineOff = #"{"value":[{"id":"online/id","recordAutomatically":false,"allowRecording":true,"allowTranscription":true}]}"#
+private let onlineOn = #"{"id":"online/id","recordAutomatically":true,"allowRecording":true,"allowTranscription":true}"#
 
 private actor FakeGraph {
     var requests: [GraphRequest] = []
@@ -217,7 +259,8 @@ struct MeetingCoreChecks {
         try await retriesRecordingWithoutPostingAnotherEvent()
         try await searchesDirectoryUsingEscapedPrefixFilters()
         try persistsPresetEditsAndDeletesForTheSameAccount()
-        print("Ten Meeting Core checks passed.")
+        try await mapsRecordingModesAndChecksGraphReadBack()
+        print("Eleven Meeting Core checks passed.")
     }
 }
 

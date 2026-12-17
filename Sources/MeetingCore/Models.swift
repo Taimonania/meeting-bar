@@ -92,17 +92,36 @@ public struct PeopleSelection: Sendable {
     }
 }
 
+public enum RecordingMode: String, Codable, Sendable {
+    case videoAndTranscript
+    case videoOnly
+    case off
+
+    public init(video: Bool, transcript: Bool) throws {
+        switch (video, transcript) {
+        case (true, true): self = .videoAndTranscript
+        case (true, false): self = .videoOnly
+        case (false, false): self = .off
+        case (false, true):
+            throw MeetingError.message("Automatic transcription requires video recording.")
+        }
+    }
+}
+
 public struct MeetingDraft: Sendable {
     public let title: String
     public let start: Date
     public let duration: Int
     public let people: [Person]
+    public let recordingMode: RecordingMode
 
-    public init(title: String, start: Date, duration: Int, people: [Person]) {
+    public init(title: String, start: Date, duration: Int, people: [Person],
+                recordingMode: RecordingMode = .videoAndTranscript) {
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.start = start
         self.duration = duration
         self.people = Preset.unique(people)
+        self.recordingMode = recordingMode
     }
 }
 
@@ -110,6 +129,7 @@ public struct CreatedMeeting: Codable, Sendable {
     public let eventID: String
     public let joinURL: URL
     public let recordAutomatically: Bool
+    public let recordingMode: RecordingMode
 }
 
 public struct MeetingError: LocalizedError, Sendable {
@@ -124,9 +144,10 @@ public struct RecordingPending: LocalizedError, Sendable {
     public let eventID: String
     public let joinURL: URL?
     public let reason: String
+    public let recordingMode: RecordingMode
 
     public var errorDescription: String? {
-        "The calendar event was created. Recording could not be confirmed. Retry recording for event \(eventID). \(reason)"
+        "The calendar event was created. Recording settings could not be confirmed for event \(eventID). \(reason)"
     }
 }
 

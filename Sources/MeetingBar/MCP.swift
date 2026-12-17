@@ -7,12 +7,15 @@ enum MCP {
     private static let tools: [[String: Any]] = [
         tool("search_people", "Find organization directory users before inviting them.", ["query": text], ["query"]),
         tool("list_presets", "List your local invite presets and their members.", [:], []),
-        tool("create_meeting", "Create a Teams calendar event, send invitations and verify automatic recording.",
+        tool("create_meeting", "Create a Teams calendar event, send invitations and verify the requested recording settings.",
              ["title": text, "start": [
                 "type": "string",
                 "description": "ISO 8601 with an offset, or local HH:mm, tomorrow HH:mm or yyyy-MM-dd HH:mm.",
              ], "duration": ["type": "integer", "minimum": 1, "maximum": 1440, "default": 30],
-              "attendees": stringArray, "presets": stringArray], ["title", "start"],
+              "attendees": stringArray, "presets": stringArray,
+              "record_video": ["type": "boolean", "default": true, "description": "Automatically record video."],
+              "record_transcript": ["type": "boolean", "default": true, "description": "Automatically transcribe. Requires record_video."],
+             ], ["title", "start"],
              annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false]),
     ]
 

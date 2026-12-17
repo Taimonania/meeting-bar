@@ -128,7 +128,7 @@ public struct MeetingService: Sendable {
 
     public func create(_ draft: MeetingDraft) async throws -> CreatedMeeting {
         let event = try await postEvent(draft)
-        return try await completeRecording(for: event)
+        return try await completeRecording(for: event, mode: draft.recordingMode)
     }
 
     public func retryRecording(_ pending: RecordingPending) async throws -> CreatedMeeting {
@@ -136,7 +136,7 @@ public struct MeetingService: Sendable {
         guard let start = event.start?.date, start > now() else {
             throw MeetingError.message("Choose a meeting that has not started.")
         }
-        return try await completeRecording(for: event)
+        return try await completeRecording(for: event, mode: pending.recordingMode)
     }
 
     public func smokeTest(organizer: Person) async throws -> CreatedMeeting {
@@ -144,7 +144,7 @@ public struct MeetingService: Sendable {
                                  start: now().addingTimeInterval(7_200), duration: 10, people: [organizer])
         let event = try await postEvent(draft)
         let result: Result<CreatedMeeting, Error>
-        do { result = .success(try await completeRecording(for: event)) }
+        do { result = .success(try await completeRecording(for: event, mode: draft.recordingMode)) }
         catch { result = .failure(error) }
         do {
             var request = GraphRequest(["me", "events", event.id])
@@ -177,31 +177,34 @@ public struct MeetingService: Sendable {
         return try await decode(request)
     }
 
-    private func completeRecording(for event: Event) async throws -> CreatedMeeting {
+    private func completeRecording(for event: Event, mode: RecordingMode) async throws -> CreatedMeeting {
+        let settings = RecordingSettings(mode: mode)
         var url = event.onlineMeeting?.joinUrl
         do {
             for delay in [0, 1, 2, 4, 8] {
                 if delay > 0 { try await pause(.seconds(delay)) }
                 if url == nil { url = try await calendarEvent(event.id).onlineMeeting?.joinUrl }
                 guard let url, let online = try await onlineMeeting(joinURL: url) else { continue }
-                if online.recordAutomatically != true {
+                if !online.matches(settings) {
                     if let start = event.start?.date, start <= now() {
                         throw MeetingError.message("The meeting has already started.")
                     }
                     var patch = GraphRequest(["me", "onlineMeetings", online.id])
                     patch.method = "PATCH"
-                    patch.body = Data(#"{"recordAutomatically":true}"#.utf8)
+                    patch.body = try JSONEncoder().encode(settings)
                     _ = try await send(patch)
                 }
                 let confirmed: OnlineMeeting = try await decode(GraphRequest(["me", "onlineMeetings", online.id]))
-                guard confirmed.recordAutomatically == true else {
-                    throw MeetingError.message("Graph did not confirm the recording flag.")
+                guard confirmed.matches(settings) else {
+                    throw MeetingError.message("Graph did not confirm the requested recording settings.")
                 }
-                return CreatedMeeting(eventID: event.id, joinURL: url, recordAutomatically: true)
+                return CreatedMeeting(eventID: event.id, joinURL: url,
+                                      recordAutomatically: settings.recordAutomatically, recordingMode: mode)
             }
             throw MeetingError.message("Teams has not returned meeting options for the calendar event.")
         } catch {
-            throw RecordingPending(eventID: event.id, joinURL: url, reason: error.localizedDescription)
+            throw RecordingPending(eventID: event.id, joinURL: url,
+                                   reason: error.localizedDescription, recordingMode: mode)
         }
     }
 
@@ -250,9 +253,30 @@ private struct Event: Decodable {
     var onlineMeeting: Link?
 }
 
+private struct RecordingSettings: Encodable {
+    let recordAutomatically: Bool
+    let allowRecording: Bool?
+    let allowTranscription: Bool?
+
+    init(mode: RecordingMode) {
+        recordAutomatically = mode != .off
+        // Turning off automatic capture leaves the meeting's manual permissions in place.
+        allowRecording = mode == .off ? nil : true
+        allowTranscription = mode == .off ? nil : mode == .videoAndTranscript
+    }
+}
+
 private struct OnlineMeeting: Decodable {
     var id: String
     var recordAutomatically: Bool?
+    var allowRecording: Bool?
+    var allowTranscription: Bool?
+
+    func matches(_ settings: RecordingSettings) -> Bool {
+        recordAutomatically == settings.recordAutomatically &&
+            (settings.allowRecording == nil || allowRecording == settings.allowRecording) &&
+            (settings.allowTranscription == nil || allowTranscription == settings.allowTranscription)
+    }
 }
 
 private struct GraphTime: Codable {
