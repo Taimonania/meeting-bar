@@ -213,7 +213,7 @@ public struct MeetingService: Sendable {
     }
 
     public func smokeTest(organizer: Person) async throws -> CreatedMeeting {
-        let draft = MeetingDraft(title: "Meeting Bar verification – delete after test",
+        let draft = MeetingDraft(title: "MeetingCreator verification – delete after test",
                                  start: now().addingTimeInterval(7_200), duration: 10, people: [organizer])
         let event = try await postEvent(draft)
         let result: Result<CreatedMeeting, Error>

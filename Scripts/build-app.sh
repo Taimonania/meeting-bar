@@ -3,9 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 configuration=${CONFIGURATION:-debug}
-app=${MEETING_BAR_APP_OUTPUT:-"$root/.build/Meeting Bar.app"}
+app=${MEETING_CREATOR_APP_OUTPUT:-"$root/.build/MeetingCreator.app"}
 mkdir -p "$root/.build"
-stage=$(mktemp -d "$root/.build/meeting-bar.XXXXXX")
+stage=$(mktemp -d "$root/.build/meeting-creator.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 typeset -a binaries
@@ -13,20 +13,20 @@ if [[ ${UNIVERSAL:-0} == 1 ]]; then
     for arch in arm64 x86_64; do
         build_flags=(--configuration "$configuration" --triple "$arch-apple-macosx14.0"
                      --scratch-path "$root/.build/universal/$arch")
-        swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product MeetingBar >&2
+        swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product meeting-creator >&2
         directory=$(swift build --disable-keychain --disable-netrc "${build_flags[@]}" --show-bin-path)
-        binaries+=("$directory/MeetingBar")
+        binaries+=("$directory/meeting-creator")
     done
 else
-    swift build --disable-keychain --disable-netrc --configuration "$configuration" --product MeetingBar >&2
+    swift build --disable-keychain --disable-netrc --configuration "$configuration" --product meeting-creator >&2
     directory=$(swift build --disable-keychain --disable-netrc --configuration "$configuration" --show-bin-path)
-    binaries=("$directory/MeetingBar")
+    binaries=("$directory/meeting-creator")
 fi
 
-staged_app="$stage/Meeting Bar.app"
+staged_app="$stage/MeetingCreator.app"
 contents="$staged_app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
-executable="$contents/MacOS/MeetingBar"
+executable="$contents/MacOS/meeting-creator"
 for framework in MSAL Sparkle; do
     ditto "$directory/$framework.framework" "$contents/Frameworks/$framework.framework"
 done
@@ -58,7 +58,7 @@ relocate() {
 if (( ${#binaries} > 1 )); then
     typeset -a slices
     for binary in "${binaries[@]}"; do
-        slice="$stage/MeetingBar-${#slices}"
+        slice="$stage/meeting-creator-${#slices}"
         cp "$binary" "$slice"
         relocate "$slice"
         slices+=("$slice")
@@ -131,13 +131,20 @@ if [[ "$identity" != - ]]; then
         print -u2 "Use an explicit provisioning profile for $bundle_id."
         exit 1
     }
+    legacy_group=""
+    if [[ "$bundle_id" == com.taimonania.meetingcreator ]]; then
+        # Keep the new group first. The legacy group is used only to migrate the Anthropic key.
+        legacy_id="$prefix.com.taimonania.meetingbar"
+        legacy_group="<string>$legacy_id</string>"
+        plutil -insert LegacyRecognitionKeychainGroup -string "$legacy_id" "$plist"
+    fi
     cat > "$stage/entitlements.plist" <<ENTITLEMENTS
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>com.apple.application-identifier</key><string>$app_id</string>
-    <key>keychain-access-groups</key><array><string>$app_id</string></array>
+    <key>keychain-access-groups</key><array><string>$app_id</string>$legacy_group</array>
 </dict>
 </plist>
 ENTITLEMENTS

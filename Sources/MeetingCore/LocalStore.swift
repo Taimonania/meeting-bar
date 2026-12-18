@@ -3,7 +3,8 @@ import Darwin
 import Foundation
 
 public struct LocalStore: Sendable {
-    private static let defaultBase = URL.applicationSupportDirectory.appending(path: "Meeting Bar")
+    private static let defaultBase = URL.applicationSupportDirectory.appending(path: "MeetingCreator")
+    private static let legacyBase = URL.applicationSupportDirectory.appending(path: "Meeting Bar")
 
     private let directory: URL
 
@@ -52,15 +53,63 @@ public struct LocalStore: Sendable {
     }
 
     private func withWriteLock(_ update: () throws -> Void) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        try Self.withFileLock(at: directory.appending(path: "presets.lock"), update)
+    }
+
+    private static func withFileLock(at lock: URL, _ update: () throws -> Void) throws {
+        try FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let lock = directory.appending(path: "presets.lock")
         let descriptor = open(lock.path, O_CREAT | O_WRONLY, 0o600)
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         defer { close(descriptor) }
         // Keep the lock on a separate inode when the JSON file is atomically replaced.
         guard flock(descriptor, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         try update()
+    }
+
+    public static func migrateLegacyData(from legacy: URL? = nil, to base: URL? = nil) throws {
+        let files = FileManager.default
+        let source = legacy ?? legacyBase
+        let destination = base ?? defaultBase
+        guard files.fileExists(atPath: source.path) else { return }
+        let done = destination.appending(path: ".meeting-bar-migrated")
+        if files.fileExists(atPath: done.path) { return }
+
+        try withFileLock(at: destination.appending(path: "migration.lock")) {
+            guard !files.fileExists(atPath: done.path) else { return }
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+            let sourceProperties = try source.resourceValues(forKeys: keys)
+            guard sourceProperties.isDirectory == true, sourceProperties.isSymbolicLink != true else { return }
+            try copyMigrationFile(source.appending(path: "Entra.json"), to: destination, keys: keys)
+            let accounts = try files.contentsOfDirectory(at: source, includingPropertiesForKeys: Array(keys))
+            for account in accounts where account.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil {
+                let properties = try account.resourceValues(forKeys: keys)
+                guard properties.isDirectory == true, properties.isSymbolicLink != true else { continue }
+                let target = destination.appending(path: account.lastPathComponent, directoryHint: .isDirectory)
+                for name in ["presets.json", "recent-invitees.json"] {
+                    try copyMigrationFile(account.appending(path: name), to: target, keys: keys)
+                }
+            }
+            try Data().write(to: done, options: .atomic)
+        }
+    }
+
+    private static func copyMigrationFile(_ source: URL, to destination: URL,
+                                          keys: Set<URLResourceKey>) throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: source.path) else { return }
+        let properties = try source.resourceValues(forKeys: keys)
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else { return }
+        try files.createDirectory(at: destination, withIntermediateDirectories: true,
+                                  attributes: [.posixPermissions: 0o700])
+        let target = try destination.resourceValues(forKeys: keys)
+        guard target.isDirectory == true, target.isSymbolicLink != true else { return }
+        do {
+            let data = try Data(contentsOf: source)
+            try data.write(to: destination.appending(path: source.lastPathComponent), options: .withoutOverwriting)
+        } catch CocoaError.fileWriteFileExists {
+            return
+        }
     }
 
     public static func removeLegacyDismissals(base: URL? = nil) throws {

@@ -4,7 +4,7 @@ import Sparkle
 import SwiftUI
 
 @MainActor
-final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let model: MenuModel
     private let testOptions: UITestOptions?
     private let fixture: UITestFixture?
@@ -24,29 +24,36 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     static func main() {
-        let delegate = MeetingBarApp(testOptions: nil, fixture: nil)
+        let delegate = MeetingCreatorApp(testOptions: nil, fixture: nil)
         run(delegate)
     }
 
     static func main(testOptions: UITestOptions) throws {
         let fixture = try UITestFixture(filled: testOptions.filled, presetFixture: testOptions.presetFixture,
                                        timeFixture: testOptions.timeFixture)
-        let delegate = MeetingBarApp(testOptions: testOptions, fixture: fixture)
+        let delegate = MeetingCreatorApp(testOptions: testOptions, fixture: fixture)
         run(delegate)
     }
 
-    private static func run(_ delegate: MeetingBarApp) {
+    private static func run(_ delegate: MeetingCreatorApp) {
         let app = NSApplication.shared
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if testOptions == nil && ApplicationMigration.renameBundleIfNeeded(resume: { [weak self] in
+            self?.start()
+        }) { return }
+        start()
+    }
+
+    private func start() {
         if testOptions == nil {
             do {
                 try LocalStore.removeLegacyDismissals()
             } catch {
-                NSLog("Could not remove legacy Meeting Bar data: %@", error.localizedDescription)
+                NSLog("Could not remove legacy dismissal data: %@", error.localizedDescription)
             }
             if Bundle.main.infoDictionary?["SUFeedURL"] != nil {
                 updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)

@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Meeting Bar</string>
+	<string>MeetingCreator</string>
 	<key>CFBundleExecutable</key>
-	<string>MeetingBar</string>
+	<string>meeting-creator</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.taimonania.meetingbar</string>
+	<string>com.taimonania.meetingcreator</string>
 	<key>CFBundleName</key>
-	<string>Meeting Bar</string>
+	<string>MeetingCreator</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.15</string>
+	<string>0.1.16</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -23,12 +23,12 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>msauth.com.taimonania.meetingbar</string>
+				<string>msauth.com.taimonania.meetingcreator</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>16</string>
+	<string>17</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

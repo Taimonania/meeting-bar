@@ -39,12 +39,23 @@ enum RecognitionPreferences {
 
     private static var keyQuery: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "\(Bundle.main.bundleIdentifier ?? "com.taimonania.meetingbar").recognition",
+         kSecAttrService as String: "\(Bundle.main.bundleIdentifier ?? AppIdentity.bundleIdentifier).recognition",
          kSecAttrAccount as String: "Anthropic API", kSecUseDataProtectionKeychain as String: true]
     }
 
-    static func readKey() throws -> String? {
-        var query = keyQuery
+    static func readKey() throws -> String? { try readKey(matching: keyQuery) }
+
+    static func migrateLegacyKey() throws {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "LegacyRecognitionKeychainGroup") as? String,
+              try readKey() == nil else { return }
+        var legacy = keyQuery
+        legacy[kSecAttrService as String] = "\(ApplicationMigration.legacyIdentifier).recognition"
+        legacy[kSecAttrAccessGroup as String] = group
+        if let key = try readKey(matching: legacy) { try saveKey(key) }
+    }
+
+    private static func readKey(matching itemQuery: [String: Any]) throws -> String? {
+        var query = itemQuery
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)

@@ -18,26 +18,26 @@ enum SettingsTab: String, CaseIterable {
 }
 
 enum AppIdentity {
+    static let bundleIdentifier = "com.taimonania.meetingcreator"
+    static let installedExecutable = "/Applications/MeetingCreator.app/Contents/MacOS/meeting-creator"
     static var name: String {
         Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String
-            ?? Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Meeting Bar"
+            ?? Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "MeetingCreator"
     }
 
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–" }
 
     static var executable: String {
-        Bundle.main.executableURL?.path ?? "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
+        Bundle.main.executableURL?.path ?? installedExecutable
     }
 
     static func mcpConfiguration(codex: Bool, fixture: Bool) -> String {
-        let command = fixture ? "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar" : executable
+        let command = fixture ? installedExecutable : executable
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         let path = (try? encoder.encode(command)).map { String(decoding: $0, as: UTF8.self) }
             ?? String(reflecting: command)
-        let product = fixture ? "Meeting Bar" : name
-        let server = product.replacing(/([a-z])([A-Z])/) { "\($0.1)-\($0.2)" }
-            .replacingOccurrences(of: " ", with: "-").lowercased()
+        let server = "meeting-creator"
         if codex {
             return """
             [mcp_servers.\(server)]
