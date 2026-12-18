@@ -2,6 +2,7 @@ import AppKit
 import MeetingCore
 
 struct UITestOptions {
+    var filled = false
     var signedOut = false
     var showPresets = false
     var snapshotOnly = false
@@ -11,6 +12,8 @@ struct UITestOptions {
         var arguments = arguments
         while let option = arguments.popFirst() {
             switch option {
+            case "--ui-test-filled":
+                filled = true
             case "--ui-test-signed-out":
                 signedOut = true
             case "--ui-test-page":
@@ -43,7 +46,20 @@ struct UITestOptions {
             throw MeetingError.message("Could not allocate the popover screenshot.")
         }
         view.cacheDisplay(in: view.bounds, to: image)
-        guard let png = image.representation(using: .png, properties: [:]) else {
+        // The native popover material lives outside the hosted view capture.
+        guard let rendered = image.cgImage,
+              let composite = CGContext(data: nil, width: rendered.width, height: rendered.height,
+                                        bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw MeetingError.message("Could not composite the popover screenshot.")
+        }
+        let bounds = CGRect(x: 0, y: 0, width: rendered.width, height: rendered.height)
+        composite.setFillColor(NSColor.windowBackgroundColor.cgColor)
+        composite.fill(bounds)
+        composite.draw(rendered, in: bounds)
+        guard let opaque = composite.makeImage(),
+              let png = NSBitmapImageRep(cgImage: opaque).representation(using: .png, properties: [:]) else {
             throw MeetingError.message("Could not encode the popover screenshot.")
         }
         try png.write(to: file, options: .atomic)
@@ -53,13 +69,29 @@ struct UITestOptions {
 struct UITestFixture {
     let directory: URL
     let session: Session
+    let filled: Bool
 
-    init() throws {
+    static func busyTimes(in week: DateInterval) -> [DateInterval] {
+        let calendar = MeetingSentence().calendar
+        return (0..<7).flatMap { day -> [DateInterval] in
+            guard day < 6,
+                  let date = calendar.date(byAdding: .day, value: day, to: week.start) else { return [] }
+            return [9 * 60, 12 * 60, 14 * 60].compactMap { minutes in
+                guard let start = calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
+                else { return nil }
+                return DateInterval(start: start, duration: 30 * 60)
+            }
+        }
+    }
+
+    init(filled: Bool) throws {
+        self.filled = filled
         directory = FileManager.default.temporaryDirectory.appending(path: "meeting-bar-ui-\(UUID())")
         let store = LocalStore(account: "ui-fixture", base: directory)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
+            try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.group))
             try store.savePreset(Preset(name: "Studio team", people: Array(FixtureGraph.people.prefix(2))))
             try store.savePreset(Preset(name: "Project leads", people: Array(FixtureGraph.people.suffix(2))))
         } catch {
@@ -79,6 +111,15 @@ private actor FixtureGraph {
         Person(name: "Carla Fernández del Castillo", email: "carla@example.invalid"),
     ]
 
+    static let group = [
+        Person(name: "Anna Bauer", email: "anna.bauer@example.invalid"),
+        Person(name: "Ben Weber", email: "ben.weber@example.invalid"),
+        Person(name: "Carla Lang", email: "carla.lang@example.invalid"),
+        Person(name: "Jonas Keller", email: "jonas@example.invalid"),
+        Person(name: "Lea Weiss", email: "lea@example.invalid"),
+        Person(name: "Nora Schmid", email: "nora@example.invalid"),
+    ]
+
     private var settings = [
         "recordAutomatically": false,
         "allowRecording": true,
@@ -91,13 +132,24 @@ private actor FixtureGraph {
             let filter = request.query.first { $0.name == "$filter" }?.value ?? ""
             let term = filter.components(separatedBy: ",'").dropFirst().first?
                 .components(separatedBy: "')").first?.replacingOccurrences(of: "''", with: "'") ?? ""
-            let matches = Self.people.filter { person in
+            let matches = (Self.people + Self.group).filter { person in
                 person.name.split(separator: " ").contains { $0.lowercased().hasPrefix(term.lowercased()) } ||
                     person.email.hasPrefix(term.lowercased())
             }
             return try JSONSerialization.data(withJSONObject: [
                 "value": matches.map { ["displayName": $0.name, "mail": $0.email] }
             ])
+        case ("GET", ["me", "calendarView"]):
+            let format = ISO8601DateFormatter()
+            guard let start = request.query.first?.value.flatMap({ format.date(from: $0) }),
+                  let end = request.query.dropFirst().first?.value.flatMap({ format.date(from: $0) }) else {
+                throw MeetingError.message("Missing fixture calendar range.")
+            }
+            let events = UITestFixture.busyTimes(in: DateInterval(start: start, end: end)).map { interval in
+                ["start": ["dateTime": format.string(from: interval.start), "timeZone": "UTC"],
+                 "end": ["dateTime": format.string(from: interval.end), "timeZone": "UTC"]]
+            }
+            return try JSONSerialization.data(withJSONObject: ["value": events])
         case ("POST", ["me", "events"]):
             settings = ["recordAutomatically": false, "allowRecording": true, "allowTranscription": true]
             return Data(#"{"id":"fixture-event","onlineMeeting":{"joinUrl":"https://example.invalid/fixture-meeting"}}"#.utf8)

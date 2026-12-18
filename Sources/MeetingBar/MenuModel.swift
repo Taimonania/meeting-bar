@@ -5,6 +5,7 @@ import Observation
 @MainActor
 @Observable
 final class MenuModel {
+    var openCount = 0
     var username: String?
     var displayName: String?
     var restoring = true
@@ -16,6 +17,8 @@ final class MenuModel {
     private(set) var accountGeneration = 0
     private var auth: Authentication?
     private let fixture: UITestFixture?
+    var useOnDeviceModel: Bool { fixture == nil && OnDeviceSentence.isAvailable }
+    var filledFixture: Bool { fixture?.filled == true }
 
     init(fixture: UITestFixture? = nil, signedOut: Bool = false) {
         self.fixture = fixture
@@ -103,6 +106,14 @@ final class MenuModel {
 
     func search(_ query: String) async throws -> [Person] {
         try await session().service.search(query)
+    }
+
+    func sentenceService() async throws -> MeetingService {
+        try await session().service
+    }
+
+    func busyTimes(in week: DateInterval) async throws -> [DateInterval] {
+        try await session().service.busyTimes(in: week)
     }
 
     func create(_ draft: MeetingDraft) async {

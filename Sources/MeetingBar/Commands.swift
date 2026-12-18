@@ -38,6 +38,7 @@ enum Commands {
     static let help = """
     Meeting Bar
       create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-automatically true|false]
+      create --sentence TEXT [--record-automatically true|false]
       search NAME
       presets
       mcp
@@ -88,19 +89,31 @@ enum Commands {
         var values: [String: [String]] = [:]
         for index in stride(from: 0, to: args.count, by: 2) {
             let option = args[index]
-            guard ["--title", "--duration", "--start", "--attendee", "--preset", "--record-automatically", "--record-video", "--record-transcript"].contains(option),
+            guard ["--sentence", "--title", "--duration", "--start", "--attendee", "--preset", "--record-automatically", "--record-video", "--record-transcript"].contains(option),
                   !args[index + 1].hasPrefix("--") else {
                 throw MeetingError.message(help)
             }
             values[option, default: []].append(args[index + 1])
         }
-        guard let titles = values["--title"], titles.count == 1,
-              let starts = values["--start"], starts.count == 1 else { throw MeetingError.message(help) }
-        let duration = values["--duration"] ?? ["30"]
-        guard duration.count == 1, let minutes = Int(duration[0]), (1...1440).contains(minutes) else {
-            throw MeetingError.message("Duration must be a whole number between 1 and 1,440 minutes.")
+        let sentences = values["--sentence"] ?? []
+        let titles = values["--title"] ?? []
+        let starts = values["--start"] ?? []
+        let minutes: Int?
+        if sentences.isEmpty {
+            guard titles.count == 1, starts.count == 1 else { throw MeetingError.message(help) }
+            let duration = values["--duration"] ?? ["30"]
+            guard duration.count == 1, let value = Int(duration[0]), (1...1440).contains(value) else {
+                throw MeetingError.message("Duration must be a whole number between 1 and 1,440 minutes.")
+            }
+            minutes = value
+        } else {
+            guard sentences.count == 1, titles.isEmpty, starts.isEmpty,
+                  values["--duration"] == nil, values["--attendee"] == nil, values["--preset"] == nil else {
+                throw MeetingError.message(help)
+            }
+            minutes = nil
         }
-        return CreateInput(title: titles[0], start: starts[0], duration: minutes,
+        return CreateInput(title: titles.first, start: starts.first, sentence: sentences.first, duration: minutes,
                            attendees: values["--attendee"], presets: values["--preset"],
                            recordAutomatically: try recordingFlag("--record-automatically", in: values),
                            recordVideo: try recordingFlag("--record-video", in: values),

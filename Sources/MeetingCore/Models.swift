@@ -70,8 +70,33 @@ public enum InviteChip: Identifiable, Sendable {
 public struct PeopleSelection: Sendable {
     public private(set) var chips: [InviteChip]
 
+    private var excluded: Set<String> = []
+
+    public var presetPeople: [Person] {
+        Preset.unique(chips.flatMap { chip in
+            if case .preset(let preset) = chip { return preset.people }
+            return []
+        })
+    }
+
     public var people: [Person] {
-        Preset.unique(chips.flatMap(\.people))
+        Preset.unique(chips.flatMap { chip in
+            switch chip {
+            case .person(let person): [person]
+            case .preset(let preset): preset.people.filter { !isExcluded($0) }
+            }
+        })
+    }
+
+    public func isExcluded(_ person: Person) -> Bool { excluded.contains(person.id) }
+
+    public mutating func setExcluded(_ person: Person, _ value: Bool) {
+        if value { excluded.insert(person.id) }
+        else { excluded.remove(person.id) }
+    }
+
+    private mutating func pruneExclusions() {
+        excluded.formIntersection(presetPeople.map(\.id))
     }
 
     public init(_ people: [Person] = []) {
@@ -85,10 +110,13 @@ public struct PeopleSelection: Sendable {
 
     public mutating func remove(_ chip: InviteChip) {
         chips.removeAll { $0.id == chip.id }
+        pruneExclusions()
     }
 
     public mutating func removeLast() -> Bool {
-        chips.popLast() != nil
+        guard chips.popLast() != nil else { return false }
+        pruneExclusions()
+        return true
     }
 }
 

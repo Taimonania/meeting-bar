@@ -6,6 +6,9 @@ struct PeoplePicker: View {
     let model: MenuModel
     @Binding var selection: PeopleSelection
     let accessibilityScope: String
+    var includePresets = false
+    var initiallyExpanded: Set<String> = []
+    @State private var expanded: Set<String> = []
     @State private var query = ""
     @State private var matches: [Person] = []
     @State private var matchedTerm: String?
@@ -14,27 +17,64 @@ struct PeoplePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            HStack {
-                PeopleSearchField(query: $query, identifier: "\(accessibilityScope).search", submit: submit,
-                                  removeLast: { selection.removeLast() })
-                if Person.isAddress(term) {
-                    Button("Add email") { add(.init(name: term, email: term)) }
-                        .accessibilityIdentifier("\(accessibilityScope).add-email")
-                }
-            }
             if !selection.chips.isEmpty {
                 ChipFlow {
                     ForEach(selection.chips) { chip in
-                        InviteChipView(chip: chip, accessibilityScope: accessibilityScope) { selection.remove(chip) }
+                        InviteChipView(chip: chip, accessibilityScope: accessibilityScope,
+                                       excluded: selection.presetPeople.filter(selection.isExcluded).map(\.id),
+                                       expanded: isExpanded(chip),
+                                       expand: { toggleExpansion(chip) },
+                                       remove: { selection.remove(chip) })
+                    }
+                }
+                ForEach(selection.chips) { chip in
+                    if case .preset(let preset) = chip, expanded.contains(preset.id) {
+                        ChipFlow {
+                            ForEach(preset.people) { person in
+                                let excluded = selection.isExcluded(person)
+                                Button {
+                                    selection.setExcluded(person, !excluded)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(person.name).strikethrough(excluded)
+                                        Image(systemName: excluded ? "arrow.uturn.backward" : "xmark")
+                                            .font(.system(size: 9, weight: .semibold))
+                                    }
+                                    .modifier(PillSurface(color: .secondary))
+                                    .opacity(excluded ? 0.65 : 1)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(excluded ? "\(person.name) wieder einladen" : "\(person.name) ausladen")
+                                .accessibilityIdentifier("\(accessibilityScope).member.\(preset.id).\(person.id)")
+                            }
+                        }
+                        .padding(.leading, 8)
                     }
                 }
             }
+            HStack {
+                Image(systemName: "plus").foregroundStyle(.secondary).accessibilityHidden(true)
+                PeopleSearchField(query: $query, identifier: "\(accessibilityScope).search", submit: submit,
+                                  placeholder: includePresets ? "Person oder Gruppe hinzufügen …" : "Person hinzufügen …",
+                                  removeLast: { selection.removeLast() })
+                if Person.isAddress(term) {
+                    Button("E-Mail hinzufügen") { add(.person(.init(name: term, email: term))) }
+                        .accessibilityIdentifier("\(accessibilityScope).add-email")
+                }
+            }
             if let searchStatus { Text(searchStatus).font(.caption) }
-            if matchedTerm == term && !matches.isEmpty {
+            if (matchedTerm == term && !matches.isEmpty) || !matchingPresets(term).isEmpty {
                 ScrollView {
                     VStack(alignment: .leading) {
-                        ForEach(matches) { person in
-                            Button { add(person) } label: {
+                        ForEach(matchingPresets(term)) { preset in
+                            Button { add(.preset(preset)) } label: {
+                                Label(preset.name, systemImage: "person.2")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("\(accessibilityScope).result.preset.\(preset.id)")
+                        }
+                        ForEach(matchedTerm == term ? matches : []) { person in
+                            Button { add(.person(person)) } label: {
                                 VStack(alignment: .leading) {
                                     Text(person.name)
                                     Text(person.email).font(.caption).foregroundStyle(.secondary)
@@ -47,6 +87,7 @@ struct PeoplePicker: View {
                 }.frame(maxHeight: 115)
             }
         }
+        .onAppear { expanded.formUnion(initiallyExpanded) }
         .task(id: query) {
             matches = []
             matchedTerm = nil
@@ -69,12 +110,32 @@ struct PeoplePicker: View {
 
     private func submit(_ input: String) {
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Person.isAddress(term) { add(.init(name: term, email: term)) }
-        else if matchedTerm == term, let first = matches.first { add(first) }
+        if Person.isAddress(term) { add(.person(.init(name: term, email: term))) }
+        else if let preset = matchingPresets(term).first(where: { $0.name.caseInsensitiveCompare(term) == .orderedSame }) {
+            add(.preset(preset))
+        } else if matchedTerm == term, let first = matches.first { add(.person(first)) }
+        else if let preset = matchingPresets(term).first { add(.preset(preset)) }
     }
 
-    private func add(_ person: Person) {
-        selection.add(.person(person))
+    private func matchingPresets(_ term: String) -> [Preset] {
+        guard includePresets, !term.isEmpty else { return [] }
+        return model.presets.filter { preset in preset.name.localizedCaseInsensitiveContains(term) &&
+            !selection.chips.contains(where: { $0.id == .preset(preset.id) })
+        }
+    }
+
+    private func isExpanded(_ chip: InviteChip) -> Bool {
+        if case .preset(let preset) = chip { return expanded.contains(preset.id) }
+        return false
+    }
+
+    private func toggleExpansion(_ chip: InviteChip) {
+        guard case .preset(let preset) = chip else { return }
+        if !expanded.insert(preset.id).inserted { expanded.remove(preset.id) }
+    }
+
+    private func add(_ chip: InviteChip) {
+        selection.add(chip)
         query = ""
         matches = []
         matchedTerm = nil
@@ -86,12 +147,16 @@ private struct PeopleSearchField: NSViewRepresentable {
     @Binding var query: String
     let identifier: String
     let submit: (String) -> Void
+    let placeholder: String
     let removeLast: () -> Bool
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: query)
-        field.placeholderString = "Find people or enter an email"
-        field.setAccessibilityLabel("Find people or enter an email")
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(placeholder)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
         field.setAccessibilityIdentifier(identifier)
         field.usesSingleLineMode = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -140,6 +205,9 @@ private struct PeopleSearchField: NSViewRepresentable {
 private struct InviteChipView: View {
     let chip: InviteChip
     let accessibilityScope: String
+    let excluded: [String]
+    let expanded: Bool
+    let expand: () -> Void
     let remove: () -> Void
 
     private var name: String {
@@ -155,9 +223,27 @@ private struct InviteChipView: View {
             case .person(let person):
                 Text(person.name).help(person.email)
             case .preset(let preset):
-                Image(systemName: "person.2.fill").accessibilityHidden(true)
-                Text("\(preset.name) · \(preset.people.count)")
-                    .accessibilityLabel("\(preset.name), \(preset.people.count) members")
+                let active = preset.people.filter { !excluded.contains($0.id) }
+                Button(action: expand) {
+                    HStack(spacing: 5) {
+                        HStack(spacing: -3) {
+                            ForEach(active.prefix(3)) { person in
+                                Text(person.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined())
+                                    .font(.system(size: 8, weight: .bold))
+                                    .frame(width: 19, height: 19)
+                                    .background(Color.accentColor.opacity(0.24), in: Circle())
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        Text(preset.name).fontWeight(.semibold)
+                        Text("\(active.count)/\(preset.people.count)").foregroundStyle(.secondary)
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(preset.name), \(active.count) von \(preset.people.count)")
+                .accessibilityValue(expanded ? "Ausgeklappt" : "Eingeklappt")
+                .accessibilityIdentifier("\(accessibilityScope).expand.\(preset.id)")
             }
             Button(action: remove) {
                 Image(systemName: "xmark")
@@ -171,11 +257,7 @@ private struct InviteChipView: View {
             .help(removalLabel)
             .fixedSize()
         }
-        .font(.callout)
-        .padding(.leading, 9)
-        .padding(.trailing, 5)
-        .padding(.vertical, 3)
-        .background(fill, in: RoundedRectangle(cornerRadius: 10))
+        .modifier(PillSurface(color: fill))
     }
 
     private var chipKey: String {
@@ -194,9 +276,18 @@ private struct InviteChipView: View {
 
     private var fill: Color {
         switch chip {
-        case .person: Color(nsColor: .labelColor).opacity(0.08)
-        case .preset: Color.accentColor.opacity(0.17)
+        case .person: .secondary
+        case .preset: .accentColor
         }
+    }
+}
+
+private struct PillSurface: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content.font(.callout).padding(.horizontal, 8).padding(.vertical, 4)
+            .background(color.opacity(0.13), in: Capsule())
     }
 }
 

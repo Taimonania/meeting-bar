@@ -197,20 +197,44 @@ struct Session {
     let username: String
 
     func create(_ input: CreateInput) async throws -> CreatedMeeting {
-        let start = try MeetingTime.parse(input.start)
+        if let sentence = input.sentence {
+            guard input.title == nil, input.start == nil, input.duration == nil,
+                  input.attendees == nil, input.presets == nil else {
+                throw MeetingError.message("Use sentence or the structured meeting fields.")
+            }
+            let context = MeetingSentence()
+            let presets = try store.presets()
+            let fields = try await OnDeviceSentence.extract(sentence, context: context, presets: presets)
+            let result = try await context.resolve(fields, presets: presets, search: service.search)
+            if let issue = result.issues.first {
+                let addresses = issue.candidates.map(\.email).joined(separator: ", ")
+                throw MeetingError.message([issue.message, addresses].filter { !$0.isEmpty }.joined(separator: " "))
+            }
+            guard let minutes = result.minutes else { throw MeetingError.message("Uhrzeit fehlt.") }
+            let start = try context.start(day: result.day, minutes: minutes)
+            let mode = RecordingMode(automatic: input.recordAutomatically ?? result.recording,
+                                     legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
+            return try await service.create(.init(title: result.title, start: start, duration: result.duration,
+                                                  people: result.selection.people, recordingMode: mode))
+        }
+        guard let title = input.title, let startText = input.start else {
+            throw MeetingError.message("Provide title and start, or a sentence.")
+        }
+        let start = try MeetingTime.parse(startText)
         let recordingMode = RecordingMode(automatic: input.recordAutomatically,
                                           legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
         let presetPeople = try Preset.resolve(input.presets ?? [], in: store.presets())
         let people = try await service.resolve(input.attendees ?? [])
-        let draft = MeetingDraft(title: input.title, start: start, duration: input.duration ?? 30,
+        let draft = MeetingDraft(title: title, start: start, duration: input.duration ?? 30,
                                  people: presetPeople + people, recordingMode: recordingMode)
         return try await service.create(draft)
     }
 }
 
 struct CreateInput: Decodable {
-    let title: String
-    let start: String
+    let title: String?
+    let start: String?
+    let sentence: String?
     let duration: Int?
     let attendees: [String]?
     let presets: [String]?
@@ -219,7 +243,7 @@ struct CreateInput: Decodable {
     let recordTranscript: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case title, start, duration, attendees, presets
+        case title, start, sentence, duration, attendees, presets
         case recordAutomatically = "record_automatically"
         case recordVideo = "record_video"
         case recordTranscript = "record_transcript"
