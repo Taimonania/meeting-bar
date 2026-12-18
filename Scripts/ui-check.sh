@@ -175,6 +175,7 @@ if $ax_available; then
     press settings.open
     press navigation.invite-presets
     verify --on presets.saved --exists
+    press presets.new
     set_value presets.name 'UI fixture preset'
     set_value presets.people.search Carla
     verify --on presets.people.result.carla@example.invalid --exists
@@ -183,8 +184,13 @@ if $ax_available; then
     verify --on presets.delete --exists
     verify --on presets.people.remove.person.carla@example.invalid --exists
     capture 04-saved-preset
+    set_value presets.name 'AGS Alle'
+    verify --on presets.name --value-equals "AGS Alle"
     press presets.delete
-    verify --on presets.name --value-equals ''
+    press presets.cancel-delete
+    press presets.delete
+    press presets.confirm-delete
+    verify --on presets.new --exists
     press navigation.new-meeting
     verify --on meeting.sentence --exists
 
@@ -198,8 +204,11 @@ if $ax_available; then
 else
     snapshot 01-new-meeting
     snapshot 02-preset-members --ui-test-filled
-    snapshot 04-invite-presets --ui-test-page invite-presets
+    snapshot 04-invite-presets --ui-test-presets expanded
     snapshot 05-signed-out --ui-test-signed-out
+    snapshot 06-presets-empty --ui-test-presets empty
+    snapshot 07-presets-many --ui-test-presets many
+    snapshot 08-presets-conflict --ui-test-presets conflict
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
 fi
 stop_app

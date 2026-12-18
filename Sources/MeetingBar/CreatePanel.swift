@@ -224,23 +224,9 @@ struct CreatePanel: View {
 
     private var sendButton: some View {
         let unavailable = missingRequirement ?? (model.busy ? "Wird gesendet …" : nil)
-        return Button(action: send) {
-            HStack(spacing: 8) {
-                if unavailable == nil { Spacer(minLength: 0) }
-                Text(unavailable ?? sendLabel)
-                    .fontWeight(.semibold)
-                Spacer(minLength: 0)
-                Text("⌘↩").font(.caption.monospaced())
-                    .opacity(0.78)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-        }
-        .modifier(SendButtonStyle(unavailable: unavailable != nil))
-        .keyboardShortcut(.return, modifiers: .command)
-        .accessibilityIdentifier("meeting.create")
-        .disabled(unavailable != nil)
+        return InvitationActionButton(label: unavailable ?? sendLabel, shortcut: .return, hint: "⌘↩",
+                                      unavailable: unavailable != nil, action: send)
+            .accessibilityIdentifier("meeting.create")
     }
 
     private var sendLabel: String {
@@ -451,35 +437,5 @@ private struct RecordingStamp: ToggleStyle {
         .buttonStyle(.plain)
         .accessibilityValue(configuration.isOn ? "Ein" : "Aus")
         .help("Automatische Aufnahme und Transkription umschalten")
-    }
-}
-
-private struct SendButtonStyle: ViewModifier {
-    let unavailable: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if unavailable {
-            content.buttonStyle(UnavailableSendStyle())
-        } else if #available(macOS 26, *) {
-            content.buttonStyle(.glassProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 9))
-                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
-                .foregroundStyle(.white)
-        } else {
-            content.buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 9))
-                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
-                .foregroundStyle(.white)
-        }
-    }
-}
-
-private struct UnavailableSendStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.secondary)
-            .background {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.22))
-            }
     }
 }

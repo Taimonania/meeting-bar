@@ -7,6 +7,7 @@ struct PeoplePicker: View {
     @Binding var selection: PeopleSelection
     let accessibilityScope: String
     var includePresets = false
+    var showPersonAvatars = false
     var initiallyExpanded: Set<String> = []
     @State private var expanded: Set<String> = []
     @State private var query = ""
@@ -22,7 +23,7 @@ struct PeoplePicker: View {
                     ForEach(selection.chips) { chip in
                         InviteChipView(chip: chip, accessibilityScope: accessibilityScope,
                                        excluded: selection.presetPeople.filter(selection.isExcluded).map(\.id),
-                                       expanded: isExpanded(chip),
+                                       expanded: isExpanded(chip), showPersonAvatar: showPersonAvatars,
                                        expand: { toggleExpansion(chip) },
                                        remove: { selection.remove(chip) })
                     }
@@ -63,7 +64,7 @@ struct PeoplePicker: View {
                 }
             }
             if let searchStatus { Text(searchStatus).font(.caption) }
-            if (matchedTerm == term && !matches.isEmpty) || !matchingPresets(term).isEmpty {
+            if (matchedTerm == term && !availableMatches.isEmpty) || !matchingPresets(term).isEmpty {
                 VStack(alignment: .leading) {
                     ForEach(matchingPresets(term)) { preset in
                         Button { add(.preset(preset)) } label: {
@@ -72,7 +73,7 @@ struct PeoplePicker: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("\(accessibilityScope).result.preset.\(preset.id)")
                     }
-                    ForEach(matchedTerm == term ? matches : []) { person in
+                    ForEach(matchedTerm == term ? availableMatches : []) { person in
                         Button { add(.person(person)) } label: {
                             VStack(alignment: .leading) {
                                 Text(person.name)
@@ -92,14 +93,14 @@ struct PeoplePicker: View {
             searchStatus = nil
             let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard term.count >= 2, !Person.isAddress(term) else { return }
-            searchStatus = "Searching the Microsoft directory…"
+            searchStatus = "Microsoft-Verzeichnis wird durchsucht …"
             do {
                 try await Task.sleep(for: .milliseconds(300))
                 let results = try await model.search(term)
                 guard !Task.isCancelled else { return }
                 matches = results
                 matchedTerm = term
-                searchStatus = results.isEmpty ? "No directory matches. You can enter an email address." : nil
+                searchStatus = results.isEmpty ? "Keine Treffer. Du kannst eine E-Mail-Adresse eingeben." : nil
             } catch {
                 if !Task.isCancelled { searchStatus = Authentication.message(error) }
             }
@@ -111,8 +112,13 @@ struct PeoplePicker: View {
         if Person.isAddress(term) { add(.person(.init(name: term, email: term))) }
         else if let preset = matchingPresets(term).first(where: { $0.name.caseInsensitiveCompare(term) == .orderedSame }) {
             add(.preset(preset))
-        } else if matchedTerm == term, let first = matches.first { add(.person(first)) }
+        } else if matchedTerm == term, let first = availableMatches.first { add(.person(first)) }
         else if let preset = matchingPresets(term).first { add(.preset(preset)) }
+    }
+
+    private var availableMatches: [Person] {
+        let selected = Set(selection.people.map(\.id))
+        return matches.filter { !selected.contains($0.id) }
     }
 
     private func matchingPresets(_ term: String) -> [Preset] {
@@ -205,6 +211,7 @@ private struct InviteChipView: View {
     let accessibilityScope: String
     let excluded: [String]
     let expanded: Bool
+    let showPersonAvatar: Bool
     let expand: () -> Void
     let remove: () -> Void
 
@@ -219,20 +226,13 @@ private struct InviteChipView: View {
         HStack(spacing: 5) {
             switch chip {
             case .person(let person):
+                if showPersonAvatar { InviteAvatars(people: [person]) }
                 Text(person.name).help(person.email)
             case .preset(let preset):
                 let active = preset.people.filter { !excluded.contains($0.id) }
                 Button(action: expand) {
                     HStack(spacing: 5) {
-                        HStack(spacing: -3) {
-                            ForEach(active.prefix(3)) { person in
-                                Text(person.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined())
-                                    .font(.system(size: 8, weight: .bold))
-                                    .frame(width: 19, height: 19)
-                                    .background(Color.accentColor.opacity(0.24), in: Circle())
-                            }
-                        }
-                        .accessibilityHidden(true)
+                        InviteAvatars(people: active)
                         Text(preset.name).fontWeight(.semibold)
                         Text("\(active.count)/\(preset.people.count)").foregroundStyle(.secondary)
                         Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
@@ -267,8 +267,8 @@ private struct InviteChipView: View {
 
     private var removalLabel: String {
         switch chip {
-        case .person: "Remove \(name)"
-        case .preset: "Remove preset \(name)"
+        case .person: "\(name) entfernen"
+        case .preset: "Vorlage \(name) entfernen"
         }
     }
 

@@ -20,6 +20,7 @@ final class MenuModel {
     private let fixture: UITestFixture?
     var useOnDeviceModel: Bool { fixture == nil && OnDeviceSentence.isAvailable }
     var filledFixture: Bool { fixture?.filled == true }
+    var presetFixture: PresetFixture? { fixture?.presetFixture }
 
     init(fixture: UITestFixture? = nil, signedOut: Bool = false) {
         self.fixture = fixture

@@ -18,7 +18,18 @@ public struct Person: Codable, Hashable, Identifiable, Sendable {
 public struct Preset: Codable, Identifiable, Sendable {
     public let name: String
     public let people: [Person]
-    public var id: String { name.folding(options: [.caseInsensitive], locale: nil) }
+    public var id: String { Self.identifier(for: name) }
+
+    public static func nameConflict(_ name: String, replacing id: String?, in presets: [Preset]) -> String? {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = identifier(for: cleaned)
+        guard candidate != id, presets.contains(where: { $0.id == candidate }) else { return nil }
+        return "„\(cleaned)“ gibt es schon"
+    }
+
+    private static func identifier(for name: String) -> String {
+        name.folding(options: [.caseInsensitive], locale: nil)
+    }
 
     public init(name: String, people: [Person]) throws {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
