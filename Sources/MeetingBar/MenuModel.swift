@@ -19,6 +19,13 @@ final class MenuModel {
     private(set) var accountGeneration = 0
     private var auth: Authentication?
     private let fixture: UITestFixture?
+    private static let recordingDefaultKey = "RecordNewMeetings"
+    var recordNewMeetings = true {
+        didSet {
+            if fixture == nil { UserDefaults.standard.set(recordNewMeetings, forKey: Self.recordingDefaultKey) }
+        }
+    }
+    var isFixture: Bool { fixture != nil }
     var recognitionOptions = RecognitionOptions() {
         didSet {
             guard fixture == nil else { return }
@@ -107,6 +114,7 @@ final class MenuModel {
             }
             return
         }
+        recordNewMeetings = UserDefaults.standard.object(forKey: Self.recordingDefaultKey) as? Bool ?? true
         recognitionOptions = RecognitionPreferences.options
         try? refreshAnthropicKey()
         discoverInBackground()

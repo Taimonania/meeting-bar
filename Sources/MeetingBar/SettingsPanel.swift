@@ -1,0 +1,423 @@
+import AppKit
+import ServiceManagement
+import Sparkle
+import SwiftUI
+
+enum SettingsTab: String, CaseIterable {
+    case recognition, meetings, updates, mcp, app
+
+    var title: String {
+        switch self {
+        case .recognition: "Erkennung"
+        case .meetings: "Meetings"
+        case .updates: "Updates"
+        case .mcp: "CLI & MCP"
+        case .app: "App"
+        }
+    }
+}
+
+enum AppIdentity {
+    static var name: String {
+        Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String
+            ?? Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Meeting Bar"
+    }
+
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–" }
+
+    static var executable: String {
+        Bundle.main.executableURL?.path ?? "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
+    }
+
+    static func mcpConfiguration(codex: Bool, fixture: Bool) -> String {
+        let command = fixture ? "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar" : executable
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let path = (try? encoder.encode(command)).map { String(decoding: $0, as: UTF8.self) }
+            ?? String(reflecting: command)
+        let product = fixture ? "Meeting Bar" : name
+        let server = product.replacing(/([a-z])([A-Z])/) { "\($0.1)-\($0.2)" }
+            .replacingOccurrences(of: " ", with: "-").lowercased()
+        if codex {
+            return """
+            [mcp_servers.\(server)]
+            command = \(path)
+            args = ["mcp"]
+            """
+        }
+        return """
+        {
+          "mcpServers": {
+            "\(server)": {
+              "command": \(path),
+              "args": ["mcp"]
+            }
+          }
+        }
+        """
+    }
+}
+
+struct AccountAvatar: View {
+    let name: String?
+    var badge = false
+    var card = false
+
+    private var initials: String {
+        guard let name, !name.isEmpty else { return "?" }
+        let parts = name.split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "@" })
+        return parts.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: card ? 10 : 24)
+        Text(initials)
+            .font(.system(size: card ? 23 : 12, weight: .bold, design: .rounded))
+            .foregroundStyle(name == nil ? Color(nsColor: .secondaryLabelColor) : .white)
+            .frame(width: card ? 58 : 34, height: card ? 68 : 34)
+            .background {
+                if name != nil {
+                    shape.fill(LinearGradient(colors: [.indigo.opacity(0.75), .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    shape.fill(.primary.opacity(0.10))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if badge {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 19, height: 19)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay { Circle().strokeBorder(.primary.opacity(0.12)) }
+                        .offset(x: 4, y: 3)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct SettingsPanel: View {
+    @Bindable var model: MenuModel
+    let updater: SPUStandardUpdaterController?
+    @Binding var tab: SettingsTab
+    @Binding var confirmingSignOut: Bool
+    @FocusState private var cancelFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            accountCard
+            tabs
+            VStack(alignment: .leading, spacing: 12) {
+                switch tab {
+                case .recognition:
+                    RecognitionSettings(model: model)
+                case .meetings:
+                    Toggle(isOn: $model.recordNewMeetings) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Aufzeichnung automatisch starten").fontWeight(.semibold)
+                            Text("Startwert für neue Meetings. Du kannst ihn am Aufzeichnungsstempel ändern.")
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("settings.record-default")
+                case .updates:
+                    UpdateSettings(updater: updater, fixture: model.isFixture)
+                case .mcp:
+                    ConnectionSettings(fixture: model.isFixture)
+                case .app:
+                    LoginSettings(fixture: model.isFixture)
+                }
+            }
+            .settingsCard()
+        }
+        .font(.system(size: 13))
+    }
+
+    private var accountCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Microsoft 365").fontWeight(.semibold)
+                Spacer()
+                if let domain = model.username?.split(separator: "@").last { Text(domain).lineLimit(1) }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(LinearGradient(colors: [.indigo, .indigo.opacity(0.76)], startPoint: .leading, endPoint: .trailing))
+
+            HStack(spacing: 14) {
+                AccountAvatar(name: model.displayName ?? model.username, card: true)
+                    .overlay(alignment: .bottom) {
+                        if model.username != nil {
+                            Label("GÜLTIG", systemImage: "checkmark")
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .fixedSize()
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.green, lineWidth: 1.5) }
+                                .rotationEffect(.degrees(-11))
+                                .offset(y: 4)
+                                .accessibilityIdentifier("account.valid")
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let username = model.username {
+                        Text(model.displayName ?? username)
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(username).font(.system(size: 12)).foregroundStyle(.secondary)
+                            .lineLimit(2).textSelection(.enabled)
+                            .accessibilityIdentifier("account.username")
+                        Text(Authentication.Configuration.usesCustomRegistration ? "Eigene Entra-Registrierung" : "Standard-Registrierung")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    } else {
+                        Text("Nicht angemeldet").fontWeight(.semibold)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+
+            Perforation()
+                .stroke(.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .frame(height: 1)
+                .padding(.horizontal, 14)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                if model.username == nil {
+                    Button("Mit Microsoft anmelden") { Task { await model.signIn() } }
+                        .buttonStyle(SettingsActionStyle())
+                        .disabled(model.busy || model.restoring)
+                        .accessibilityIdentifier("account.sign-in")
+                } else if confirmingSignOut {
+                    Text("Abmelden?").fontWeight(.semibold)
+                    Text("CLI und MCP verlieren die Anmeldung ebenfalls. Deine Vorlagen bleiben auf diesem Mac.")
+                        .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("account.sign-out-warning")
+                    HStack(spacing: 8) {
+                        Button("Abbrechen") { confirmingSignOut = false }
+                            .buttonStyle(SettingsActionStyle())
+                            .focused($cancelFocused)
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("account.cancel-sign-out")
+                        Button("Abmelden", role: .destructive) {
+                            confirmingSignOut = false
+                            Task { await model.signOut() }
+                        }
+                        .buttonStyle(SettingsActionStyle(emphasis: true))
+                        .disabled(model.busy)
+                        .accessibilityIdentifier("account.confirm-sign-out")
+                    }
+                    .onAppear { cancelFocused = true }
+                } else {
+                    HStack(spacing: 8) {
+                        Button("Konto wechseln …") { Task { await model.signIn() } }
+                            .buttonStyle(SettingsActionStyle())
+                            .accessibilityIdentifier("account.sign-in-again")
+                        Button("Abmelden …") { confirmingSignOut = true }
+                            .buttonStyle(SettingsActionStyle())
+                            .accessibilityIdentifier("account.sign-out")
+                    }
+                    .disabled(model.busy)
+                }
+            }
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.10)).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings.account-card")
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(SettingsTab.allCases, id: \.self) { item in
+                Button {
+                    tab = item
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: tab == item ? .semibold : .medium))
+                        .foregroundStyle(tab == item ? .primary : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(tab == item ? Color.accentColor : .clear).frame(height: 2)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == item ? .isSelected : [])
+                .accessibilityIdentifier("settings.tab.\(item.rawValue)")
+            }
+        }
+        .background(alignment: .bottom) { Rectangle().fill(.primary.opacity(0.13)).frame(height: 1) }
+    }
+}
+
+private struct Perforation: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        }
+    }
+}
+
+struct SettingsActionStyle: ButtonStyle {
+    var emphasis = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(emphasis ? Color.red : Color.primary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background((emphasis ? Color.red : Color.primary).opacity(configuration.isPressed ? 0.16 : 0.07),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+extension View {
+    func settingsCard() -> some View {
+        self.padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
+    }
+}
+
+private struct UpdateSettings: View {
+    let updater: SPUStandardUpdaterController?
+    let fixture: Bool
+    @State private var automatic = false
+    @State private var canCheck = false
+    @State private var checked: Date?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let engine = updater?.updater {
+                rows
+                    .onReceive(engine.publisher(for: \.automaticallyChecksForUpdates)) { automatic = $0 }
+                    .onReceive(engine.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
+                    .onReceive(engine.publisher(for: \.lastUpdateCheckDate)) { checked = $0 }
+            } else {
+                rows
+                    .onAppear { if fixture { automatic = true; canCheck = true } }
+            }
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Automatisch nach Updates suchen", isOn: Binding(get: { automatic }, set: {
+                automatic = $0
+                updater?.updater.automaticallyChecksForUpdates = $0
+            }))
+            .toggleStyle(.switch)
+            .disabled(updater == nil && !fixture)
+            .accessibilityIdentifier("settings.automatic-updates")
+            if let checked {
+                Text("Zuletzt geprüft am \(checked.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.last-update-check")
+            }
+            Divider()
+            HStack {
+                Text("Version \(AppIdentity.version)").fontWeight(.semibold)
+                    .accessibilityIdentifier("settings.version")
+                Spacer()
+                Button("Jetzt prüfen") {
+                    if let updater { updater.checkForUpdates(nil) }
+                    else if fixture { checked = .now }
+                }
+                .buttonStyle(SettingsActionStyle())
+                .disabled(!canCheck)
+                .accessibilityIdentifier("settings.check-for-updates")
+            }
+        }
+    }
+}
+
+private struct ConnectionSettings: View {
+    let fixture: Bool
+    @State private var codex = false
+    @State private var copied = false
+
+    var body: some View {
+        let config = AppIdentity.mcpConfiguration(codex: codex, fixture: fixture)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("CLI und MCP verwenden dieselbe ausführbare Datei.").font(.system(size: 12)).foregroundStyle(.secondary)
+            Picker("Format", selection: $codex) {
+                Text("JSON").tag(false)
+                Text("Codex").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.mcp-format")
+            .onChange(of: codex) { copied = false }
+            Text(config)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("settings.mcp-config")
+            Button(copied ? "Kopiert" : "MCP-Config kopieren") {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(config, forType: .string)
+            }
+            .buttonStyle(SettingsActionStyle())
+            .accessibilityIdentifier("settings.copy-mcp-config")
+        }
+    }
+}
+
+private struct LoginSettings: View {
+    let fixture: Bool
+    @State private var status: SMAppService.Status = .notRegistered
+    @State private var error: String?
+
+    private var enabled: Bool { status == .enabled || status == .requiresApproval }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Beim Anmelden starten", isOn: Binding(get: { enabled }, set: change))
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("settings.start-at-login")
+            if status == .requiresApproval {
+                Text("Erlaube den Start in den Systemeinstellungen unter „Anmeldeobjekte“.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.login-approval")
+            }
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(.orange)
+                    .accessibilityIdentifier("settings.login-error")
+            }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+
+    private func refresh() {
+        if !fixture { status = SMAppService.mainApp.status }
+    }
+
+    private func change(_ on: Bool) {
+        if fixture { status = on ? .enabled : .notRegistered; return }
+        do {
+            if on { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+        refresh()
+    }
+}

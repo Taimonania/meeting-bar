@@ -38,7 +38,7 @@ struct CreatePanel: View {
         self.model = model
         let context = MeetingSentence()
         let today = context.calendar.startOfDay(for: context.now)
-        var draft = SentenceResolution(day: today)
+        var draft = SentenceResolution(day: today, recording: model.recordNewMeetings)
         if model.filledFixture {
             draft.title = model.timeFixture == .longTitle
                 ? "Startfreigabe der überarbeiteten MeetingCreator-App mit Auswertung des Pilotbetriebs, Zeitplan für die Teams-Einführung und Übergabe an den internen Support"
@@ -69,7 +69,7 @@ struct CreatePanel: View {
         if model.filledFixture, let week = context.calendar.dateInterval(of: .weekOfYear, for: draft.day) {
             _busyTimes = State(initialValue: UITestFixture.busyTimes(in: week))
         }
-        _sentence = State(initialValue: model.filledFixture ? draft.sentence(using: context) : "")
+        _sentence = State(initialValue: model.filledFixture ? draft.sentence(using: context, recordingDefault: model.recordNewMeetings) : "")
     }
 
     var body: some View {
@@ -82,6 +82,9 @@ struct CreatePanel: View {
         }
         .defaultFocus($focus, .sentence)
         .onChange(of: model.openCount) { focus = .sentence }
+        .onChange(of: model.recordNewMeetings) {
+            if sentence.isEmpty { draft.recording = model.recordNewMeetings }
+        }
         .onChange(of: model.recognitionOptions) {
             if parsing { parse(sentence, immediate: true) }
         }
@@ -494,7 +497,7 @@ struct CreatePanel: View {
         error = nil
         showFallbackHint = false
         timeError = nil
-        sentence = draft.sentence(using: context)
+        sentence = draft.sentence(using: context, recordingDefault: model.recordNewMeetings)
     }
 
     private func chooseDay(_ day: Date) {
@@ -553,7 +556,7 @@ struct CreatePanel: View {
         guard let request else { return }
         let input = request.sentence
         if input.isEmpty {
-            draft = .init(day: calendar.startOfDay(for: context.now))
+            draft = .init(day: calendar.startOfDay(for: context.now), recording: model.recordNewMeetings)
             timeError = nil
             weekDay = draft.day
             parsing = false
@@ -587,6 +590,7 @@ struct CreatePanel: View {
             showFallbackHint = recognition.provider == .fallback && fields.date == nil && fields.time == nil &&
                 fields.duration == nil && fields.attendees.isEmpty && fields.presets.isEmpty &&
                 fields.exclusions.isEmpty && fields.recording == nil
+            resolved.recording = resolved.recording ?? model.recordNewMeetings
             draft = resolved
             timeError = nil
             weekDay = resolved.day
@@ -638,7 +642,7 @@ struct CreatePanel: View {
                     return
                 }
                 if !model.popoverIsOpen || model.openCount != opening { model.created = nil }
-                draft = .init(day: calendar.startOfDay(for: context.now), recording: draft.recording)
+                draft = .init(day: calendar.startOfDay(for: context.now), recording: model.recordNewMeetings)
                 weekDay = draft.day
                 suggestedPeople = []
                 rewrite(clearConfirmation: false)

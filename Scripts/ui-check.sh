@@ -184,7 +184,6 @@ if $ax_available; then
     verify --on meeting.join --exists
     capture 03-created-meeting
 
-    press settings.open
     press navigation.invite-presets
     verify --on presets.saved --exists
     press presets.new
@@ -210,8 +209,26 @@ if $ax_available; then
     cp "$capture_path" "$output/05-signed-out.png"
     verify --on account.sign-in --exists
     press account.sign-in
-    verify --on account.username --exists
+    verify --on meeting.sentence --exists
     capture 06-signed-in
+    press settings.open
+    verify --on account.username --exists
+    verify --on settings.quit --exists
+    verify --on recognition.provider --exists
+    press settings.tab.meetings
+    verify --on settings.record-default --exists
+    press settings.tab.updates
+    verify --on settings.automatic-updates --exists
+    verify --on settings.check-for-updates --exists
+    press settings.tab.mcp
+    verify --on settings.mcp-config --exists
+    press settings.tab.app
+    verify --on settings.start-at-login --exists
+    press account.sign-out
+    verify --on account.confirm-sign-out --exists
+    capture 22-sign-out-confirmation
+    press account.cancel-sign-out
+    verify --on account.username --exists
     result='Peekaboo Accessibility flows and app-rendered screenshots passed.'
 else
     snapshot 01-new-meeting
@@ -227,6 +244,13 @@ else
     snapshot 12-time-overlap --ui-test-times overlap
     snapshot 13-time-invalid --ui-test-times invalid
     snapshot 15-long-title --ui-test-times long-title
+    snapshot 16-settings-recognition --ui-test-settings recognition
+    snapshot 17-settings-meetings --ui-test-settings meetings
+    snapshot 18-settings-updates --ui-test-settings updates
+    snapshot 19-settings-mcp --ui-test-settings mcp
+    snapshot 20-settings-app --ui-test-settings app
+    snapshot 21-settings-signed-out --ui-test-settings recognition --ui-test-signed-out
+    snapshot 22-sign-out-confirmation --ui-test-sign-out-confirmation
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
 fi
 stop_app

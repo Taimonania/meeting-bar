@@ -12,10 +12,12 @@ final class Authentication {
         let clientID: UUID
         let tenantID: UUID?
 
+        static let overrideURL = URL.applicationSupportDirectory.appending(path: "Meeting Bar/Entra.json")
+        static var usesCustomRegistration: Bool { FileManager.default.fileExists(atPath: overrideURL.path) }
+
         static func load() throws -> Self {
-            let override = URL.applicationSupportDirectory.appending(path: "Meeting Bar/Entra.json")
-            if FileManager.default.fileExists(atPath: override.path) {
-                return try JSONDecoder().decode(Self.self, from: Data(contentsOf: override))
+            if usesCustomRegistration {
+                return try JSONDecoder().decode(Self.self, from: Data(contentsOf: overrideURL))
             }
             guard let url = Bundle.main.url(forResource: "Entra", withExtension: "json") else {
                 throw MeetingError.message("This build needs a Meeting Bar Entra client ID.")
