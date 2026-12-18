@@ -76,17 +76,11 @@ struct UITestOptions {
 
     @MainActor
     static func verifyTimeTabs(in window: NSWindow, view: NSView) async throws {
-        func find(_ id: String, in view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
-            for child in view.subviews {
-                if let field = find(id, in: child) { return field }
-            }
-            return nil
-        }
-
-        guard let start = find("time.input.start", in: view), let end = find("time.input.end", in: view),
-              let duration = find("time.input.duration", in: view) else {
-            throw MeetingError.message("The time flag did not expose all three text fields.")
+        guard let start = view.inputField(identifiedBy: "time.input.start"),
+              let end = view.inputField(identifiedBy: "time.input.end"),
+              let duration = view.inputField(identifiedBy: "time.input.duration"),
+              let token = view.inputField(identifiedBy: "attendees.search") else {
+            throw MeetingError.message("The invitation did not expose the time flag and attendee fields.")
         }
 
         func focused(_ field: NSTextField) -> Bool {
@@ -138,11 +132,11 @@ struct UITestOptions {
         try await sendTab()
         try await sendTab()
         try await sendTab()
-        try require(!focused(start) && !focused(end) && !focused(duration), "Tab should leave the flag after duration.")
+        try require(focused(token), "Tab from duration should reach the attendee token field.")
         try await sendTab(backward: true)
         try require(focused(duration), "Shift-Tab from the next control should return to duration.")
 
-        guard let token = find("attendees.search", in: view), window.makeFirstResponder(token),
+        guard window.makeFirstResponder(token),
               let tokenEditor = token.currentEditor() as? NSTextView else {
             throw MeetingError.message("The attendee token field needs focus.")
         }
@@ -152,7 +146,7 @@ struct UITestOptions {
         try await sendKey(125, "\u{F701}")
         try await sendKey(36, "\r")
         try require(tokenEditor.string.isEmpty, "Return should accept the highlighted directory result.")
-        if let sentence = find("meeting.sentence", in: view) {
+        if let sentence = view.inputField(identifiedBy: "meeting.sentence") {
             try require(sentence.stringValue.contains("carla@example.invalid"), "Down and Return should add the second match.")
             try await sendKey(51, "\u{7F}")
             try require(!sentence.stringValue.contains("carla@example.invalid"), "Backspace should remove the last person.")

@@ -18,7 +18,7 @@ struct TimeFlag: View {
                             .foregroundStyle(.white.opacity(0.70))
                             .accessibilityHidden(true)
                         TimeFlagInput(value: time.display(field), label: label(field),
-                                      identifier: "time.input.\(field.rawValue)", accented: highlighted.contains(field)) {
+                                      field: field, accented: highlighted.contains(field)) {
                             edit(field, $0, $1)
                         }
                         .frame(height: 25)
@@ -59,7 +59,7 @@ struct TimeFlag: View {
 private struct TimeFlagInput: NSViewRepresentable {
     let value: String
     let label: String
-    let identifier: String
+    let field: InvitationTime.Field
     let accented: Bool
     let commit: (String, Int) -> String
 
@@ -74,7 +74,7 @@ private struct TimeFlagInput: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.setAccessibilityLabel(label)
-        field.setAccessibilityIdentifier(identifier)
+        field.setAccessibilityIdentifier("time.input.\(self.field.rawValue)")
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
@@ -190,11 +190,19 @@ private struct TimeFlagInput: NSViewRepresentable {
             case #selector(NSResponder.moveDown(_:)): return field.performEdit(step: -15, editor: textView)
             case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
                 guard field.performEdit(step: 0, editor: textView) else { return false }
-                if command == #selector(NSResponder.insertTab(_:)) {
-                    field.window?.selectKeyView(following: field)
-                } else {
-                    field.window?.selectKeyView(preceding: field)
+                let backward = command == #selector(NSResponder.insertBacktab(_:))
+                guard let window = field.window else { return false }
+                let destination: String? = switch (input.field, backward) {
+                case (.start, false), (.duration, true): "time.input.end"
+                case (.end, false): "time.input.duration"
+                case (.end, true): "time.input.start"
+                case (.duration, false): "attendees.search"
+                case (.start, true): nil
                 }
+                if let destination, let target = window.contentView?.inputField(identifiedBy: destination),
+                   window.makeFirstResponder(target) { return true }
+                if backward { window.selectKeyView(preceding: field) }
+                else { window.selectKeyView(following: field) }
                 return true
             default: return false
             }
