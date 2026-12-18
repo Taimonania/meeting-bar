@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct InputSurface: ViewModifier {
@@ -16,5 +17,16 @@ struct InputSurface: ViewModifier {
                                                      dash: token && !focused ? [3, 2] : []))
                     .allowsHitTesting(false)
             }
+    }
+}
+
+
+extension NSView {
+    func inputField(identifiedBy id: String) -> NSTextField? {
+        if let field = self as? NSTextField, field.accessibilityIdentifier() == id { return field }
+        for child in subviews {
+            if let field = child.inputField(identifiedBy: id) { return field }
+        }
+        return nil
     }
 }

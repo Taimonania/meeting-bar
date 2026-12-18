@@ -283,6 +283,11 @@ private struct PeopleSearchField: NSViewRepresentable {
                 guard !textView.hasMarkedText() else { return false }
                 field.submit()
                 return true
+            case #selector(NSResponder.insertBacktab(_:)):
+                guard field.identifier == "attendees.search", !textView.hasMarkedText(),
+                      let window = control.window,
+                      let duration = window.contentView?.inputField(identifiedBy: "time.input.duration") else { return false }
+                return window.makeFirstResponder(duration)
             case #selector(NSResponder.moveDown(_:)): return field.move(1)
             case #selector(NSResponder.moveUp(_:)): return field.move(-1)
             case #selector(NSResponder.cancelOperation(_:)):
