@@ -49,44 +49,59 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
+        NSApp.mainMenu = Self.editMenu()
         // Own the popover size so it can shrink when the visible SwiftUI content changes.
         updatePopoverHeight(on: NSScreen.main)
         let panel = MenuPanel(model: model, updater: updater, showPresets: testOptions?.showPresets == true)
-            .frame(width: 440)
+            .frame(width: MenuPanel.width)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
                 self?.popover.contentSize = size
             }
         let host = NSHostingController(rootView: panel)
-        let size = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
-        if testOptions?.snapshotOnly == true, let file = testOptions?.screenshot {
+        let size = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
+        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts {
             let frame = NSRect(origin: .zero, size: size)
-            let backingWindow = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            let style: NSWindow.StyleMask = options.verifyEditShortcuts ? [.titled, .nonactivatingPanel] : .borderless
+            let backingWindow = FixtureWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
             backingWindow.contentViewController = host
             backingWindow.setContentSize(size)
             host.view.frame = frame
-            // Let SwiftUI report the scroll content's height before capturing.
-            DispatchQueue.main.async {
-                let measured = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
-                backingWindow.setContentSize(measured)
+            // The edit test exercises AppKit in-process even when the test status item is hidden by the system.
+            if options.verifyEditShortcuts {
+                backingWindow.alphaValue = 0
+                backingWindow.orderBack(nil)
+                backingWindow.makeKey()
+                model.popoverIsOpen = true
+            }
+            Task {
                 do {
-                    try UITestOptions.capture(host.view, to: file)
+                    if options.verifyEditShortcuts {
+                        try await Task.sleep(for: .milliseconds(150))
+                        try await UITestOptions.verifyEditShortcuts(in: backingWindow, view: host.view,
+                                                                    presets: options.showPresets, model: model)
+                    }
+                    if let file = options.screenshot {
+                        let measured = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
+                        backingWindow.setContentSize(measured)
+                        try UITestOptions.capture(host.view, to: file)
+                    }
+                    NSApp.terminate(nil)
                 } catch {
                     FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
                     if let fixture = self.fixture { try? FileManager.default.removeItem(at: fixture.directory) }
                     exit(EXIT_FAILURE)
                 }
-                NSApp.terminate(nil)
             }
             return
         }
         if testOptions != nil {
             popover.behavior = .applicationDefined
             popover.animates = false
-            popover.delegate = self
         } else {
             popover.behavior = .transient
         }
+        popover.delegate = self
         popover.hasFullSizeContent = true
         popover.contentViewController = host
         popover.contentSize = size
@@ -108,6 +123,32 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             DispatchQueue.main.async { [weak self] in self?.togglePopover() }
         }
+    }
+
+    static func editMenu() -> NSMenu {
+        let main = NSMenu()
+        let application = NSMenuItem()
+        application.submenu = NSMenu()
+        main.addItem(application)
+
+        let item = NSMenuItem()
+        let edit = NSMenu(title: "Bearbeiten")
+        edit.addItem(withTitle: "Widerrufen", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Wiederholen", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Ausschneiden", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Kopieren", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Einsetzen", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Alles auswählen", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        item.submenu = edit
+        main.addItem(item)
+        return main
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        model.popoverIsOpen = false
+        model.created = nil
+        model.showClaudeOffer = false
     }
 
     func popoverDidShow(_ notification: Notification) {
@@ -152,17 +193,25 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.performClose(nil)
         } else {
             updatePopoverHeight(on: button.window?.screen ?? NSScreen.main)
+            model.openCount += 1
+            model.popoverIsOpen = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
-            model.openCount += 1
         }
     }
 }
 
+private final class FixtureWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 private struct MenuPanel: View {
+    static let width: CGFloat = 440
+
     let model: MenuModel
     let updater: SPUStandardUpdaterController?
     @State private var showPresets: Bool
+    @State private var showRecognition = false
     @State private var contentHeight: CGFloat?
 
     init(model: MenuModel, updater: SPUStandardUpdaterController?, showPresets: Bool) {
@@ -174,6 +223,7 @@ private struct MenuPanel: View {
     var body: some View {
         ScrollView {
             content
+                .frame(width: Self.width)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -183,13 +233,13 @@ private struct MenuPanel: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                if showPresets && model.username != nil {
-                    Button { showPresets = false } label: { Image(systemName: "chevron.left") }
+                if showRecognition || (showPresets && model.username != nil) {
+                    Button { showPresets = false; showRecognition = false } label: { Image(systemName: "chevron.left") }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Zurück zu Neues Meeting")
                         .accessibilityIdentifier("navigation.new-meeting")
                 }
-                Text(model.username == nil ? "Meeting Bar" : showPresets ? "Einladungsvorlagen" : "Neues Meeting")
+                Text(showRecognition ? "Satzerkennung" : model.username == nil ? "Meeting Bar" : showPresets ? "Einladungsvorlagen" : "Neues Meeting")
                     .font(.headline)
                 Spacer()
                 if let username = model.username {
@@ -201,7 +251,7 @@ private struct MenuPanel: View {
                 Menu {
                     if let username = model.username {
                         Text(username)
-                        Button("Einladungsvorlagen …") { showPresets = true }
+                        Button("Einladungsvorlagen …") { showPresets = true; showRecognition = false }
                             .accessibilityIdentifier("navigation.invite-presets")
                         Button("Erneut anmelden …") { Task { await model.signIn() } }
                             .accessibilityIdentifier("account.sign-in-again")
@@ -210,6 +260,8 @@ private struct MenuPanel: View {
                             .accessibilityIdentifier("account.sign-out")
                             .disabled(model.busy)
                     }
+                    Button("Satzerkennung …") { showRecognition = true; showPresets = false }
+                        .accessibilityIdentifier("navigation.recognition")
                     if let updater {
                         Button("Nach Updates suchen …") { updater.checkForUpdates(nil) }
                             .accessibilityIdentifier("settings.check-for-updates")
@@ -227,16 +279,20 @@ private struct MenuPanel: View {
             if model.username != nil {
                 ZStack(alignment: .topLeading) {
                     CreatePanel(model: model)
-                        .frame(height: showPresets ? 0 : nil)
+                        .frame(height: showPresets || showRecognition ? 0 : nil)
                         .clipped()
-                        .opacity(showPresets ? 0 : 1)
-                        .allowsHitTesting(!showPresets)
-                        .accessibilityHidden(showPresets)
-                        .disabled(showPresets)
-                    if showPresets {
+                        .opacity(showPresets || showRecognition ? 0 : 1)
+                        .allowsHitTesting(!showPresets && !showRecognition)
+                        .accessibilityHidden(showPresets || showRecognition)
+                        .disabled(showPresets || showRecognition)
+                    if showRecognition {
+                        RecognitionSettings(model: model)
+                    } else if showPresets {
                         PresetsPanel(model: model)
                     }
                 }
+            } else if showRecognition {
+                RecognitionSettings(model: model)
             } else if model.restoring {
                 ProgressView("Checking Microsoft sign-in…").controlSize(.small)
             } else {
@@ -246,11 +302,12 @@ private struct MenuPanel: View {
                     .disabled(model.busy)
             }
 
-            if let notice = model.notice {
+            if let notice = model.notice, model.username == nil || showPresets || showRecognition {
                 Text(notice).font(.callout).lineLimit(3).textSelection(.enabled)
                     .accessibilityIdentifier("app.notice")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .id(model.accountGeneration)
         .onChange(of: model.accountGeneration) {

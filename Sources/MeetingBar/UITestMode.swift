@@ -24,6 +24,7 @@ struct UITestOptions {
     var showPresets = false
     var snapshotOnly = false
     var verifyTimeTabs = false
+    var verifyEditShortcuts = false
     var screenshot: URL?
 
     init(arguments: ArraySlice<String>) throws {
@@ -42,6 +43,10 @@ struct UITestOptions {
                 filled = true
                 timeFixture = .normal
                 showPresets = false
+            case "--ui-test-edit-shortcuts":
+                verifyEditShortcuts = true
+                filled = true
+                timeFixture = .normal
             case "--ui-test-filled":
                 filled = true
             case "--ui-test-signed-out":
@@ -158,6 +163,104 @@ struct UITestOptions {
         try await Task.sleep(for: .milliseconds(50))
         try require(focused(end), "End should remain focused for the screenshot.")
         print("Time flag Tab order, whole-value selection, and commit passed.")
+    }
+
+    @MainActor
+    static func verifyEditShortcuts(in window: NSWindow, view: NSView, presets: Bool, model: MenuModel) async throws {
+        func send(_ key: UInt16, _ characters: String, shift: Bool = false) async throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                               modifierFlags: shift ? [.command, .shift] : .command,
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                               isARepeat: false, keyCode: key) else {
+                throw MeetingError.message("Could not construct an edit-menu key event.")
+            }
+            if characters == "\r" {
+                NSApp.sendEvent(event)
+            } else if NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+                window.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        view.layoutSubtreeIfNeeded()
+        func fieldList(in view: NSView) -> [NSTextField] {
+            (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap { fieldList(in: $0) }
+        }
+        func field(_ id: String) -> NSTextField? {
+            if let native = view.inputField(identifiedBy: id) { return native }
+            let prefix = id == "meeting.sentence" ? "Sprint Review" : "z. B. Kernteam"
+            guard ["meeting.sentence", "presets.name"].contains(id) else { return nil }
+            return fieldList(in: view).first { $0.placeholderString?.hasPrefix(prefix) == true }
+        }
+        let fields = presets ? ["presets.name", "presets.people.search"]
+            : ["time.input.start", "time.input.end", "time.input.duration", "attendees.search", "meeting.sentence"]
+        for identifier in fields {
+            guard let field = field(identifier),
+                  window.makeFirstResponder(field),
+                  let editor = field.currentEditor() as? NSTextView else {
+                throw MeetingError.message("Cannot focus \(identifier).")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            editor.insertText("Test", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await Task.sleep(for: .milliseconds(50))
+            editor.breakUndoCoalescing()
+            editor.undoManager?.removeAllActions()
+            editor.setSelectedRange(NSRange(location: 4, length: 0))
+            try await send(0, "a")
+            guard editor.selectedRange() == NSRange(location: 0, length: 4) else {
+                throw MeetingError.message("Command-A did not select the value of \(identifier).")
+            }
+            guard let items = NSApp.mainMenu?.items.last?.submenu?.items else {
+                throw MeetingError.message("The Edit menu is missing.")
+            }
+            for (key, selector) in [("x", #selector(NSText.cut(_:))), ("c", #selector(NSText.copy(_:))),
+                                    ("v", #selector(NSText.paste(_:)))] {
+                guard let item = items.first(where: { $0.keyEquivalent == key }),
+                      item.action == selector, item.keyEquivalentModifierMask == .command,
+                      NSApp.target(forAction: selector, to: nil, from: item) as? NSTextView === editor else {
+                    throw MeetingError.message("Command-\(key) did not route to \(identifier).")
+                }
+            }
+            // Exercise the real key equivalents without touching the user's general pasteboard.
+            guard let undo = editor.undoManager else {
+                throw MeetingError.message("The field editor has no undo manager for \(identifier).")
+            }
+            // Programmatic typing has no AppKit event group of its own.
+            undo.beginUndoGrouping()
+            editor.insertText("X", replacementRange: editor.selectedRange())
+            editor.breakUndoCoalescing()
+            undo.endUndoGrouping()
+            try await Task.sleep(for: .milliseconds(50))
+            guard undo.canUndo, editor.string == "X" else {
+                throw MeetingError.message("The fixture edit was not registered for \(identifier).")
+            }
+            try await send(6, "z")
+            guard editor.string == "Test" else {
+                throw MeetingError.message("Command-Z did not restore the value of \(identifier) (got \(editor.string)).")
+            }
+            try await send(6, "Z", shift: true)
+            guard editor.string == "X" else {
+                throw MeetingError.message("Shift-Command-Z did not redo the edit in \(identifier).")
+            }
+            print("Edit menu shortcuts passed in \(identifier).")
+        }
+
+        if !presets {
+            guard let field = field("meeting.sentence"),
+                  window.makeFirstResponder(field),
+                  let editor = field.currentEditor() as? NSTextView else {
+                throw MeetingError.message("The sentence field is missing for the send test.")
+            }
+            editor.insertText("UI fixture morgen 13:30", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await Task.sleep(for: .milliseconds(800))
+            try await send(36, "\r")
+            try await Task.sleep(for: .milliseconds(500))
+            guard model.created != nil else {
+                throw MeetingError.message("Command-Return did not send the fixture meeting.")
+            }
+            print("Command-Return sent a fixture meeting from the sentence field.")
+        }
     }
 
     @MainActor

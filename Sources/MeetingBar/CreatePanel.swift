@@ -5,16 +5,22 @@ import SwiftUI
 struct CreatePanel: View {
     private enum Focus: Hashable { case sentence, title, week }
 
+    private struct ParseRequest: Identifiable {
+        let id = UUID()
+        let sentence: String
+        let immediate: Bool
+    }
+
     let model: MenuModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Focus?
     @State private var titleWidth: CGFloat = 285
     @State private var draft: SentenceResolution
     @State private var sentence: String
-    @State private var input: String?
+    @State private var request: ParseRequest?
     @State private var parsing = false
     @State private var error: String?
-    @State private var fallbackFailed = false
+    @State private var showFallbackHint = false
     @State private var calendarError = false
     @State private var timeError: String?
     @State private var busyTimes: [CalendarBusyTime] = []
@@ -66,39 +72,16 @@ struct CreatePanel: View {
         VStack(alignment: .leading, spacing: 9) {
             sentenceField
             card
-            if let error {
-                Text(error).font(.caption).foregroundStyle(.orange)
-                    .accessibilityIdentifier("sentence.error")
-            }
-            ForEach(draft.issues) { issue in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(issue.message).font(.callout)
-                        .accessibilityIdentifier("sentence.issue.\(issue.id)")
-                    ForEach(issue.candidates) { person in
-                        Button("\(person.name) · \(person.email)") {
-                            if issue.exclusion { draft.selection.setExcluded(person, true) }
-                            else { draft.selection.add(.person(person)) }
-                            draft.issues.removeAll { $0.id == issue.id }
-                            rewrite()
-                        }
-                        .accessibilityIdentifier("sentence.choose.\(issue.id).\(person.id)")
-                    }
-                }
-            }
-            if !draft.issues.isEmpty {
-                Button("Offene Namen verwerfen") {
-                    draft.issues = []
-                    rewrite()
-                }
-                .accessibilityIdentifier("sentence.discard-issues")
-            }
-            result
             sendSummary
+            confirmation
             sendButton
         }
         .defaultFocus($focus, .sentence)
         .onChange(of: model.openCount) { focus = .sentence }
-        .task(id: input) { await interpret() }
+        .onChange(of: model.recognitionOptions) {
+            if parsing { parse(sentence, immediate: true) }
+        }
+        .task(id: request?.id) { await interpret(request) }
         .task(id: week.start) { await loadBusyTimes() }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.created?.eventID)
     }
@@ -112,15 +95,12 @@ struct CreatePanel: View {
                     get: { sentence },
                     set: {
                         guard sentence != $0 else { return }
-                        sentence = $0
-                        error = nil
-                        fallbackFailed = false
-                        parsing = true
-                        input = $0
+                        parse($0, immediate: false)
                     }
                 ))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .sentence)
+                .onSubmit { parse(sentence, immediate: true) }
                 .accessibilityLabel("Satzzeile")
                 .accessibilityIdentifier("meeting.sentence")
                 if parsing {
@@ -130,11 +110,7 @@ struct CreatePanel: View {
             }
             .padding(10)
             .modifier(InputSurface(focused: focus == .sentence))
-            if fallbackFailed {
-                Text("Freie Eingabe braucht Apple Intelligence.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("sentence.fallback")
-            }
+
         }
     }
 
@@ -182,25 +158,6 @@ struct CreatePanel: View {
                 }
             TimeBand(time: time, busy: dayBusy.map(\.range), fixtureDragging: model.timeFixture == .dragging,
                      moveDay: moveDay, update: updateTime, edit: editTime)
-            if calendarError {
-                Label("Kalenderbelegung nicht verfügbar", systemImage: "exclamationmark.calendar")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(Array(conflicts.enumerated()), id: \.offset) { _, event in
-                Label {
-                    let end = event.range.upperBound == 1440 ? "24:00" : MeetingSentence.clock(event.range.upperBound)
-                    Text("Überschneidung mit \(event.title), \(MeetingSentence.clock(event.range.lowerBound))–\(end)")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-                .font(.caption).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("meeting.overlap")
-            }
-            if let timeError {
-                Label(timeError, systemImage: "exclamationmark.circle")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("time.error")
-            }
             Divider()
             PeoplePicker(model: model, selection: Binding(get: { draft.selection }, set: {
                 draft.selection = $0
@@ -209,6 +166,7 @@ struct CreatePanel: View {
                           initiallyExpanded: model.filledFixture ? ["ags alle"] : [])
         }
         .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
         .overlay {
             RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.09))
@@ -252,6 +210,7 @@ struct CreatePanel: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("meeting.summary.people")
             }
+            summaryNotices
         }
         .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -260,6 +219,94 @@ struct CreatePanel: View {
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.summary")
+    }
+
+    @ViewBuilder private var summaryNotices: some View {
+        if model.showClaudeOffer {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Claude Code gefunden – für die Satzerkennung verwenden?")
+                    Button("Claude Code aktivieren") { model.recognitionOptions.claudeEnabled = true }
+                        .buttonStyle(.link)
+                        .accessibilityIdentifier("recognition.claude.opt-in")
+                }
+                Spacer(minLength: 0)
+                Button { model.showClaudeOffer = false } label: { Image(systemName: "xmark").padding(4) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hinweis schließen")
+                    .accessibilityIdentifier("recognition.claude.dismiss-offer")
+            }
+            .onAppear { model.markClaudeOfferSeen() }
+        }
+        if let message = error ?? model.notice {
+            Label(message, systemImage: "exclamationmark.circle")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(error == nil ? "app.notice" : "sentence.error")
+        }
+        if showFallbackHint {
+            Text("Die Ersatz-Erkennung versteht einfache Sätze. Weitere Anbieter findest du unter Satzerkennung.")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("sentence.fallback")
+        }
+        if !draft.issues.isEmpty {
+            ForEach(draft.issues) { issue in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(issue.candidates.isEmpty ? issue.message : "Wen meinst du mit „\(issue.term)“?")
+                        .accessibilityIdentifier("sentence.issue.\(issue.id)")
+                    ChipFlow() {
+                        ForEach(issue.candidates) { person in
+                            Button {
+                                if issue.exclusion { draft.selection.setExcluded(person, true) }
+                                else { draft.selection.add(.person(person)) }
+                                draft.issues.removeAll { $0.id == issue.id }
+                                rewrite()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    InviteAvatars(people: [person])
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(person.name).fontWeight(.medium)
+                                        Text(person.email).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    .lineLimit(1)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .background(Color.accentColor.opacity(0.10), in: Capsule())
+                            .overlay { Capsule().strokeBorder(Color.accentColor.opacity(0.3)).allowsHitTesting(false) }
+                            .accessibilityIdentifier("sentence.choose.\(issue.id).\(person.id)")
+                        }
+                    }
+                }
+            }
+            Button("Offene Namen verwerfen") {
+                draft.issues = []
+                rewrite()
+            }
+            .buttonStyle(.link)
+            .accessibilityIdentifier("sentence.discard-issues")
+        }
+        if calendarError {
+            Label("Kalenderbelegung nicht verfügbar", systemImage: "exclamationmark.calendar")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(Array(conflicts.enumerated()), id: \.offset) { _, event in
+            Label {
+                let end = event.range.upperBound == 1440 ? "24:00" : MeetingSentence.clock(event.range.upperBound)
+                Text("Überschneidung mit \(event.title), \(MeetingSentence.clock(event.range.lowerBound))–\(end)")
+            } icon: {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("meeting.overlap")
+        }
+        if let timeError {
+            Label(timeError, systemImage: "exclamationmark.circle")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("time.error")
+        }
+        pendingNotice
     }
 
     private func attendeeSummary(_ people: [Person]) -> String {
@@ -314,29 +361,47 @@ struct CreatePanel: View {
         return nil
     }
 
-    @ViewBuilder private var result: some View {
+    @ViewBuilder private var pendingNotice: some View {
         if let pending = model.pending {
-            VStack(alignment: .leading) {
-                Label("Meeting erstellt · Aufzeichnung unbestätigt", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.orange)
-                HStack {
-                    Button("Erneut bestätigen") { Task { await model.retryRecording() } }
-                        .accessibilityIdentifier("meeting.retry-recording")
-                        .disabled(model.busy)
-                    Button("Schließen") { model.pending = nil; model.notice = nil }
-                        .accessibilityIdentifier("meeting.clear-pending")
-                    if let url = pending.joinURL { Link("Teams öffnen", destination: url) }
+            Label("Meeting erstellt · Aufzeichnung unbestätigt", systemImage: "exclamationmark.circle")
+                .foregroundStyle(.orange)
+            HStack(spacing: 12) {
+                Button("Erneut bestätigen") {
+                    let opening = model.openCount
+                    Task {
+                        await model.retryRecording()
+                        if !model.popoverIsOpen || model.openCount != opening { model.created = nil }
+                    }
                 }
+                .accessibilityIdentifier("meeting.retry-recording")
+                .disabled(model.busy)
+                Button("Schließen") { model.pending = nil; model.notice = nil }
+                    .accessibilityIdentifier("meeting.clear-pending")
+                if let url = pending.joinURL { Link("Teams öffnen", destination: url) }
             }
+            .buttonStyle(.link)
         }
+    }
+
+    @ViewBuilder private var confirmation: some View {
         if let result = model.created {
             VStack(alignment: .leading, spacing: 5) {
-                Label(result.recordAutomatically ? "Aufzeichnung bestätigt" : "Meeting erstellt",
-                      systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .accessibilityIdentifier("meeting.created")
-                if let receipt { Text(receipt).font(.caption) }
                 HStack {
+                    Label(result.recordAutomatically ? "Aufzeichnung bestätigt" : "Meeting erstellt",
+                          systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .fontWeight(.medium)
+                        .accessibilityIdentifier("meeting.created")
+                    Spacer()
+                    Button { model.created = nil } label: {
+                        Image(systemName: "xmark").padding(4).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Bestätigung schließen")
+                    .accessibilityIdentifier("meeting.dismiss-confirmation")
+                }
+                if let receipt { Text(receipt).font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 12) {
                     Link("Teams öffnen", destination: result.joinURL)
                         .accessibilityIdentifier("meeting.join")
                     Button("Link kopieren") {
@@ -345,7 +410,14 @@ struct CreatePanel: View {
                     }
                     .accessibilityIdentifier("meeting.copy-link")
                 }
+                .buttonStyle(.link)
             }
+            .font(.callout)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("meeting.confirmation")
             .transition(reduceMotion ? .identity : .scale(scale: 0.97, anchor: .top).combined(with: .opacity))
         }
     }
@@ -378,11 +450,12 @@ struct CreatePanel: View {
         return dayBusy.filter { $0.range.overlaps(start..<end) }
     }
 
-    private func rewrite() {
-        input = nil
+    private func rewrite(clearConfirmation: Bool = true) {
+        if clearConfirmation { model.created = nil; model.notice = nil }
+        request = nil
         parsing = false
         error = nil
-        fallbackFailed = false
+        showFallbackHint = false
         timeError = nil
         sentence = draft.sentence(using: context)
     }
@@ -428,8 +501,19 @@ struct CreatePanel: View {
         return time.display(field)
     }
 
-    private func interpret() async {
-        guard let input else { return }
+    private func parse(_ text: String, immediate: Bool) {
+        sentence = text
+        model.created = nil
+        model.notice = nil
+        error = nil
+        showFallbackHint = false
+        parsing = true
+        request = ParseRequest(sentence: text, immediate: immediate)
+    }
+
+    private func interpret(_ request: ParseRequest?) async {
+        guard let request else { return }
+        let input = request.sentence
         if input.isEmpty {
             draft = .init(day: calendar.startOfDay(for: context.now))
             timeError = nil
@@ -439,14 +523,13 @@ struct CreatePanel: View {
         }
         parsing = true
         do {
-            try await Task.sleep(for: .milliseconds(400))
+            if !request.immediate { try await Task.sleep(for: .milliseconds(600)) }
             let presets = model.presets
             let context = context
-            let fields = if model.useOnDeviceModel {
-                try await OnDeviceSentence.extract(input, context: context, presets: presets)
-            } else {
-                try context.fallback(input)
-            }
+            await model.waitForRecognition()
+            try Task.checkCancellation()
+            let recognition = model.recognition()
+            let fields = try await recognition.extract(input, context: context, presets: presets)
             try Task.checkCancellation()
             let previouslySelected = draft.selection.people
             let service = try await model.sentenceService()
@@ -461,17 +544,20 @@ struct CreatePanel: View {
                 }
             }
             try Task.checkCancellation()
-            guard self.input == input else { return }
+            guard self.request?.id == request.id else { return }
             try InvitationTime(start: resolved.minutes, duration: resolved.duration).checkCalendarDay(resolved.day, using: context)
+            showFallbackHint = recognition.provider == .fallback && fields.date == nil && fields.time == nil &&
+                fields.duration == nil && fields.attendees.isEmpty && fields.presets.isEmpty &&
+                fields.exclusions.isEmpty && fields.recording == nil
             draft = resolved
             timeError = nil
             weekDay = resolved.day
             error = nil
             parsing = false
         } catch {
-            if !Task.isCancelled, self.input == input {
+            if !Task.isCancelled, self.request?.id == request.id {
                 self.error = error.localizedDescription
-                fallbackFailed = error is UnsupportedSentenceSyntax
+                showFallbackHint = error is UnsupportedSentenceSyntax
                 parsing = false
             }
         }
@@ -496,13 +582,21 @@ struct CreatePanel: View {
         let outgoing = MeetingDraft(title: draft.title, start: start, duration: draft.duration,
                                     people: draft.selection.people, recordingMode: draft.recording == false ? .off : .videoAndTranscript)
         let summary = scheduleSummary
+        let opening = model.openCount
+        let sentSentence = sentence
         Task {
             await model.create(outgoing)
             if model.created != nil || model.pending != nil {
-                receipt = "\(summary) · \(outgoing.people.count) Einladungen"
+                let count = outgoing.people.count
+                receipt = "\(summary) · \(count) \(count == 1 ? "Einladung" : "Einladungen")"
+                if sentence != sentSentence {
+                    model.created = nil
+                    return
+                }
+                if !model.popoverIsOpen || model.openCount != opening { model.created = nil }
                 draft = .init(day: calendar.startOfDay(for: context.now), recording: draft.recording)
                 weekDay = draft.day
-                rewrite()
+                rewrite(clearConfirmation: false)
                 sentence = ""
                 focus = .sentence
             }

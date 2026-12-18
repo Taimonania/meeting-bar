@@ -2,23 +2,38 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Meeting Bar</string>
-    <key>CFBundleDisplayName</key><string>Meeting Bar</string>
-    <key>CFBundleIdentifier</key><string>com.taimonania.meetingbar</string>
-    <key>CFBundleExecutable</key><string>MeetingBar</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.10</string>
-    <key>CFBundleVersion</key><string>11</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>LSUIElement</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeRole</key><string>Editor</string>
-            <key>CFBundleURLSchemes</key><array><string>msauth.com.taimonania.meetingbar</string></array>
-        </dict>
-    </array>
-    <key>SUScheduledCheckInterval</key><integer>14400</integer>
+	<key>CFBundleDisplayName</key>
+	<string>Meeting Bar</string>
+	<key>CFBundleExecutable</key>
+	<string>MeetingBar</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.taimonania.meetingbar</string>
+	<key>CFBundleName</key>
+	<string>Meeting Bar</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.11</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>msauth.com.taimonania.meetingbar</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>12</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>14400</integer>
 </dict>
 </plist>

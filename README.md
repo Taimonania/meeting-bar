@@ -54,6 +54,25 @@ command = "/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
 args = ["mcp"]
 ```
 
+## Sentence recognition
+
+Open the gear menu → **Satzerkennung** to choose a provider. Automatic mode uses
+available, enabled providers in this order.
+
+1. **Apple Intelligence** runs on the Mac. Meeting Bar requires macOS 26 or
+   later for this provider. Set macOS and Siri to the same supported language
+   and let the model finish downloading. [Apple Intelligence requirements](https://support.apple.com/en-us/121115)
+2. **Claude Code** requires opt-in and a signed-in Claude subscription.
+   Choose Haiku or Sonnet, override the detected executable, or run the
+   sample test in the settings.
+3. **Anthropic API** requires opt-in and your API key. Meeting Bar stores the
+   key in Keychain. Requests are billed to that key.
+4. **Nur einfache Erkennung** handles common German phrases locally.
+
+Cloud providers process the sentence and the names of your local presets.
+The test buttons only parse a sample sentence. The popover, CLI and MCP share
+the provider settings for your macOS user.
+
 ## Microsoft Entra consent
 
 Meeting Bar defaults to a public multitenant app registration for Microsoft 365 work and school accounts. It uses delegated Microsoft Graph permissions: `Calendars.ReadWrite` for calendar invitations, `OnlineMeetings.ReadWrite` for recording options, and `User.ReadBasic.All` for directory search. Teams and Exchange Online availability and organization policy still apply. [Microsoft Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
@@ -102,6 +121,12 @@ To test authentication, build with the Developer ID identity and macOS provision
 ```
 
 After the smoke test, create a meeting for the designated account only through **New meeting**. Confirm its recording flag through Graph and remove the event. Exercise directory search and preset listing in the signed-in CLI and MCP. Use the same test account as the sole attendee for any additional invitations. Reopen the app once to check silent sign-in and the shared Keychain cache.
+
+To verify keyboard editing in a disposable fixture, use the built app's
+executable with `--ui-test --ui-test-edit-shortcuts --screenshot /path/to/confirmation.png`
+on the MacBook. Add `--ui-test-presets expanded` to check the preset name and
+member search. The keyboard fixture uses AppKit events in its own window and
+exits when the checks finish. Run `Scripts/ensure-installed-app.sh` afterward.
 
 ## Sign and release
 
