@@ -12,11 +12,15 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let popover = NSPopover()
     private var statusItem: NSStatusItem!
     private var updater: SPUStandardUpdaterController?
+    private var navigationMonitor: Any?
 
     private init(testOptions: UITestOptions?, fixture: UITestFixture?) {
         self.testOptions = testOptions
         self.fixture = fixture
         model = MenuModel(fixture: fixture, signedOut: testOptions?.signedOut == true)
+        if testOptions?.settingsTab != nil { model.page = .settings }
+        else if testOptions?.showPresets == true { model.page = .presets }
+        model.confirmingSignOut = testOptions?.confirmSignOut == true
     }
 
     static func main() {
@@ -60,19 +64,23 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         let host = NSHostingController(rootView: panel)
         let size = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
-        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts {
+        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts || options.verifyBackNavigation {
             let frame = NSRect(origin: .zero, size: size)
-            let style: NSWindow.StyleMask = options.verifyEditShortcuts ? [.titled, .nonactivatingPanel] : .borderless
+            let keyboardFixture = options.verifyEditShortcuts || options.verifyBackNavigation
+            let style: NSWindow.StyleMask = keyboardFixture ? [.titled, .nonactivatingPanel] : .borderless
             let backingWindow = FixtureWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
             backingWindow.contentViewController = host
             backingWindow.setContentSize(size)
             host.view.frame = frame
             // The edit test exercises AppKit in-process even when the test status item is hidden by the system.
-            if options.verifyEditShortcuts {
+            if keyboardFixture {
                 backingWindow.alphaValue = 0
                 backingWindow.orderBack(nil)
                 backingWindow.makeKey()
                 model.popoverIsOpen = true
+            }
+            if options.verifyBackNavigation {
+                monitorNavigation { [weak backingWindow] in backingWindow }
             }
             Task {
                 do {
@@ -80,6 +88,9 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         try await Task.sleep(for: .milliseconds(150))
                         try await UITestOptions.verifyEditShortcuts(in: backingWindow, view: host.view,
                                                                     presets: options.showPresets, model: model)
+                    }
+                    if options.verifyBackNavigation {
+                        try await UITestOptions.verifyBackNavigation(in: backingWindow, model: model)
                     }
                     if let file = options.screenshot {
                         let measured = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
@@ -105,6 +116,10 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.hasFullSizeContent = true
         popover.contentViewController = host
         popover.contentSize = size
+        monitorNavigation { [weak self] in
+            guard let self, self.popover.isShown else { return nil }
+            return self.popover.contentViewController?.view.window
+        }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if testOptions == nil { statusItem.autosaveName = "MeetingBar" }
@@ -147,8 +162,34 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return main
     }
 
+    private func monitorNavigation(in window: @escaping () -> NSWindow?) {
+        navigationMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let target = window() else { return event }
+            return self.handleNavigation(event, in: target)
+        }
+    }
+
+    private func handleNavigation(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+        guard model.page != .meeting, NSApp.modalWindow == nil,
+              event.window === window || (event.window == nil && NSApp.keyWindow === window) else { return event }
+
+        let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        let escape = event.keyCode == 53 && modifiers.isEmpty
+        let back = (modifiers == .command && event.charactersIgnoringModifiers == "[")
+            || (modifiers.contains(.command) && !modifiers.contains(.control) && event.characters == "[")
+        guard escape || back else { return event }
+        // Handle Escape before AppKit dismisses the transient popover itself.
+        if escape && model.confirmingSignOut { model.confirmingSignOut = false }
+        else {
+            model.confirmingSignOut = false
+            model.page = .meeting
+        }
+        return nil
+    }
+
     func popoverDidClose(_ notification: Notification) {
         model.popoverIsOpen = false
+        model.confirmingSignOut = false
         model.created = nil
         model.showClaudeOffer = false
     }
@@ -174,6 +215,7 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let navigationMonitor { NSEvent.removeMonitor(navigationMonitor) }
         if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
     }
 
@@ -208,24 +250,22 @@ private final class FixtureWindow: NSPanel {
 }
 
 private struct MenuPanel: View {
-    private enum Page { case meeting, presets, settings }
     static let width: CGFloat = 440
 
-    let model: MenuModel
+    @Bindable var model: MenuModel
     let updater: SPUStandardUpdaterController?
-    @State private var page: Page
     @State private var tab: SettingsTab
-    @State private var confirmingSignOut: Bool
     @State private var contentHeight: CGFloat?
     @State private var footerHeight: CGFloat = 58
+    @State private var backHovered = false
 
     init(model: MenuModel, updater: SPUStandardUpdaterController?, options: UITestOptions?) {
         self.model = model
         self.updater = updater
-        _page = State(initialValue: options?.settingsTab != nil ? .settings : options?.showPresets == true ? .presets : .meeting)
         _tab = State(initialValue: options?.settingsTab ?? .recognition)
-        _confirmingSignOut = State(initialValue: options?.confirmSignOut == true)
     }
+
+    private var page: MenuPage { model.page }
 
     var body: some View {
         let room = max(1, model.popoverMaxHeight - (page == .settings ? footerHeight : 0))
@@ -242,24 +282,33 @@ private struct MenuPanel: View {
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
             }
         }
+        .onChange(of: page) { backHovered = false }
     }
 
     private var header: some View {
         HStack(spacing: 9) {
             if page != .meeting {
                 Button { navigate(.meeting) } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                        .padding(8)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 7) {
+                        Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                        Text(page == .settings ? "Einstellungen" : "Einladungsvorlagen")
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 7)
+                    .background(backHovered ? Color.primary.opacity(0.08) : .clear,
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Zurück zu Neues Meeting")
+                .onHover { backHovered = $0 }
+                .accessibilityLabel(page == .settings ? "Einstellungen, zurück" : "Einladungsvorlagen, zurück")
                 .accessibilityIdentifier("navigation.new-meeting")
+            } else {
+                Text(model.username == nil ? AppIdentity.name : "Neues Meeting")
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(page == .settings ? "Einstellungen" : page == .presets ? "Einladungsvorlagen" :
-                    model.username == nil ? AppIdentity.name : "Neues Meeting")
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if model.username != nil {
                 Button { navigate(.presets) } label: {
@@ -300,7 +349,7 @@ private struct MenuPanel: View {
                         .disabled(page != .meeting)
                 }
                 if page == .settings {
-                    SettingsPanel(model: model, updater: updater, tab: $tab, confirmingSignOut: $confirmingSignOut)
+                    SettingsPanel(model: model, updater: updater, tab: $tab, confirmingSignOut: $model.confirmingSignOut)
                 } else if page == .presets, model.username != nil {
                     PresetsPanel(model: model)
                 } else if model.username == nil {
@@ -325,7 +374,6 @@ private struct MenuPanel: View {
         .onChange(of: model.accountGeneration) {
             if model.username == nil && page == .presets { navigate(.meeting) }
         }
-        .onChange(of: model.openCount) { confirmingSignOut = false }
     }
 
     private var quitFooter: some View {
@@ -346,8 +394,8 @@ private struct MenuPanel: View {
         .background(.regularMaterial)
     }
 
-    private func navigate(_ destination: Page) {
-        confirmingSignOut = false
-        page = destination
+    private func navigate(_ destination: MenuPage) {
+        model.confirmingSignOut = false
+        model.page = destination
     }
 }

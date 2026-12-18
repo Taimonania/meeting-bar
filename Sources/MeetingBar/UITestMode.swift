@@ -30,6 +30,7 @@ struct UITestOptions {
     var snapshotOnly = false
     var verifyTimeTabs = false
     var verifyEditShortcuts = false
+    var verifyBackNavigation = false
     var screenshot: URL?
 
     init(arguments: ArraySlice<String>) throws {
@@ -60,6 +61,8 @@ struct UITestOptions {
             case "--ui-test-sign-out-confirmation":
                 settingsTab = .meetings
                 confirmSignOut = true
+            case "--ui-test-back-navigation":
+                verifyBackNavigation = true
             case "--ui-test-filled":
                 filled = true
             case "--ui-test-signed-out":
@@ -274,6 +277,38 @@ struct UITestOptions {
             }
             print("Command-Return sent a fixture meeting from the sentence field.")
         }
+    }
+
+    @MainActor
+    static func verifyBackNavigation(in window: NSWindow, model: MenuModel) async throws {
+        func send(_ key: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) async throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                               isARepeat: false, keyCode: key) else {
+                throw MeetingError.message("Could not construct a navigation key event.")
+            }
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        model.page = .settings
+        try await send(53, "\u{1B}")
+        guard model.page == .meeting else { throw MeetingError.message("Escape did not leave Settings.") }
+
+        model.page = .presets
+        try await send(33, "[", modifiers: .command)
+        guard model.page == .meeting else { throw MeetingError.message("Command-[ did not leave Invite Presets.") }
+
+        model.page = .settings
+        model.confirmingSignOut = true
+        try await send(53, "\u{1B}")
+        guard model.page == .settings, !model.confirmingSignOut, model.username != nil else {
+            throw MeetingError.message("Escape should cancel the confirmation and leave the account signed in.")
+        }
+        try await send(53, "\u{1B}")
+        guard model.page == .meeting else { throw MeetingError.message("A second Escape did not return to New Meeting.") }
+        print("Escape and Command-[ returned to New Meeting. Escape cancelled sign-out confirmation first.")
     }
 
     @MainActor
