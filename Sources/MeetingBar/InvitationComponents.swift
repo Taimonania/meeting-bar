@@ -39,8 +39,8 @@ struct WeekStrip: View {
                         let offset = calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: day).day ?? -1
                         DayTile(day: day, calendar: calendar,
                                 relative: (0...2).contains(offset) ? ["Heute", "Morgen", "Übermorgen"][offset] : nil,
-                                selected: calendar.isDate(day, inSameDayAs: selected),
-                                busy: busy.contains { $0.start < end && $0.end > day }) { select(day) }
+                                selected: offset >= 0 && calendar.isDate(day, inSameDayAs: selected),
+                                past: offset < 0, busy: busy.contains { $0.start < end && $0.end > day }) { select(day) }
                             .accessibilityIdentifier("week.day.\(index)")
                     }
                 }
@@ -60,6 +60,7 @@ struct WeekStrip: View {
     private func arrow(_ delta: Int, _ icon: String, _ label: String, _ id: String) -> some View {
         Button { navigate(delta) } label: { Image(systemName: icon).frame(width: 19, height: 17) }
             .buttonStyle(.plain)
+            .disabled(delta < 0 && week.start <= calendar.startOfDay(for: today))
             .accessibilityLabel(label)
             .accessibilityIdentifier("week.\(id)")
     }
@@ -70,6 +71,7 @@ private struct DayTile: View {
     let calendar: Calendar
     let relative: String?
     let selected: Bool
+    let past: Bool
     let busy: Bool
     let choose: () -> Void
 
@@ -92,6 +94,8 @@ private struct DayTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(past ? 0.42 : 1)
+        .disabled(past)
         .accessibilityLabel(inviteDate(day, "EEEE, d. MMMM", calendar: calendar))
         .accessibilityValue([relative, selected ? "Ausgewählt" : nil, busy ? "Termine vorhanden" : nil]
             .compactMap { $0 }.joined(separator: ", "))
@@ -169,10 +173,6 @@ struct TimeBand: View {
                             .frame(width: max(4, width), height: 28)
                             .gesture(drag(.move, scale: scale))
                             .offset(x: CGFloat(minutes - range.lowerBound) * scale)
-                    } else {
-                        Text("Beginn wählen oder Zeitfenster ziehen")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity).allowsHitTesting(false)
                     }
                 }
                 .coordinateSpace(name: "time-band")

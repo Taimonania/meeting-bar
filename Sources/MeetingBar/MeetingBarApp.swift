@@ -48,9 +48,8 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         // Own the popover size so it can shrink when the visible SwiftUI content changes.
-        let availableHeight = NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 600
-        let panel = MenuPanel(model: model, updater: updater, showPresets: testOptions?.showPresets == true,
-                              height: min(520, availableHeight - 36))
+        updatePopoverHeight(on: NSScreen.main)
+        let panel = MenuPanel(model: model, updater: updater, showPresets: testOptions?.showPresets == true)
             .frame(width: 440)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
@@ -64,14 +63,19 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             backingWindow.contentViewController = host
             backingWindow.setContentSize(size)
             host.view.frame = frame
-            do {
-                try UITestOptions.capture(host.view, to: file)
-            } catch {
-                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
-                if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
-                exit(EXIT_FAILURE)
+            // Let SwiftUI report the scroll content's height before capturing.
+            DispatchQueue.main.async {
+                let measured = host.sizeThatFits(in: CGSize(width: 440, height: CGFloat.greatestFiniteMagnitude))
+                backingWindow.setContentSize(measured)
+                do {
+                    try UITestOptions.capture(host.view, to: file)
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    if let fixture = self.fixture { try? FileManager.default.removeItem(at: fixture.directory) }
+                    exit(EXIT_FAILURE)
+                }
+                NSApp.terminate(nil)
             }
-            NSApp.terminate(nil)
             return
         }
         if testOptions != nil {
@@ -120,11 +124,16 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)) }
     }
 
+    private func updatePopoverHeight(on screen: NSScreen?) {
+        if let screen { model.popoverMaxHeight = screen.visibleFrame.height - 36 }
+    }
+
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            updatePopoverHeight(on: button.window?.screen ?? NSScreen.main)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
             model.openCount += 1
@@ -135,17 +144,25 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 private struct MenuPanel: View {
     let model: MenuModel
     let updater: SPUStandardUpdaterController?
-    let height: CGFloat
     @State private var showPresets: Bool
+    @State private var contentHeight: CGFloat?
 
-    init(model: MenuModel, updater: SPUStandardUpdaterController?, showPresets: Bool, height: CGFloat) {
+    init(model: MenuModel, updater: SPUStandardUpdaterController?, showPresets: Bool) {
         self.model = model
         self.updater = updater
-        self.height = height
         _showPresets = State(initialValue: showPresets)
     }
 
     var body: some View {
+        ScrollView {
+            content
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(model.popoverMaxHeight, contentHeight ?? model.popoverMaxHeight))
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 if showPresets && model.username != nil {
@@ -192,14 +209,15 @@ private struct MenuPanel: View {
             if model.username != nil {
                 ZStack(alignment: .topLeading) {
                     CreatePanel(model: model)
+                        .frame(height: showPresets ? 0 : nil)
+                        .clipped()
                         .opacity(showPresets ? 0 : 1)
                         .allowsHitTesting(!showPresets)
                         .accessibilityHidden(showPresets)
                     if showPresets {
-                        ScrollView { PresetsPanel(model: model) }
+                        PresetsPanel(model: model)
                     }
                 }
-                .frame(height: showPresets ? min(height - 58, 290) : height - 58)
             } else if model.restoring {
                 ProgressView("Checking Microsoft sign-in…").controlSize(.small)
             } else {

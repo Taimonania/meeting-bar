@@ -47,6 +47,11 @@ func sentenceChecks() async throws -> Int {
         } catch is MeetingError {}
     }
 
+    do {
+        _ = try context.fallback("Review morgen um halb drei")
+        throw SentenceFailure(description: "Unsupported colloquial time")
+    } catch is UnsupportedSentenceSyntax {}
+
     let rollovers = [
         ("2026-12-31T12:00:00Z", "morgen", "2027-01-01"),
         ("2026-12-31T12:00:00Z", "Montag", "2027-01-04"),
@@ -66,7 +71,7 @@ func sentenceChecks() async throws -> Int {
     } catch is MeetingError {}
 
     let examples = try await resolutionChecks()
-    return rows.count + invalid.count + rollovers.count + 1 + examples
+    return rows.count + invalid.count + rollovers.count + 2 + examples
 }
 
 private func resolutionChecks() async throws -> Int {

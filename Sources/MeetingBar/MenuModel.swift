@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class MenuModel {
     var openCount = 0
+    var popoverMaxHeight: CGFloat = 600
     var username: String?
     var displayName: String?
     var restoring = true
