@@ -1,6 +1,6 @@
 #!/bin/zsh
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd -P "$(dirname "$0")/.."
 root=$PWD
 configuration=${CONFIGURATION:-debug}
 app=${MEETING_CREATOR_APP_OUTPUT:-"$root/.build/MeetingCreator.app"}
@@ -8,17 +8,20 @@ mkdir -p "$root/.build"
 stage=$(mktemp -d "$root/.build/meeting-creator.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
-typeset -a binaries
+typeset -a binaries prefix_flags
+# Use an absolute, synthetic root so the compiler cannot resolve it back to the checkout.
+prefix_flags=(-Xswiftc -file-prefix-map -Xswiftc "$root=/MeetingCreator"
+              -Xcc "-ffile-prefix-map=$root=/MeetingCreator")
 if [[ ${UNIVERSAL:-0} == 1 ]]; then
     for arch in arm64 x86_64; do
         build_flags=(--configuration "$configuration" --triple "$arch-apple-macosx14.0"
                      --scratch-path "$root/.build/universal/$arch")
-        swift build --disable-keychain --disable-netrc "${build_flags[@]}" --product meeting-creator >&2
+        swift build --disable-keychain --disable-netrc "${build_flags[@]}" "${prefix_flags[@]}" --product meeting-creator >&2
         directory=$(swift build --disable-keychain --disable-netrc "${build_flags[@]}" --show-bin-path)
         binaries+=("$directory/meeting-creator")
     done
 else
-    swift build --disable-keychain --disable-netrc --configuration "$configuration" --product meeting-creator >&2
+    swift build --disable-keychain --disable-netrc --configuration "$configuration" "${prefix_flags[@]}" --product meeting-creator >&2
     directory=$(swift build --disable-keychain --disable-netrc --configuration "$configuration" --show-bin-path)
     binaries=("$directory/meeting-creator")
 fi
@@ -73,6 +76,8 @@ else
     cp "${binaries[1]}" "$executable"
     relocate "$executable"
 fi
+# The linker debug map can still contain absolute object and Swift module paths.
+xcrun strip -S "$executable"
 chmod +x "$executable"
 
 plist="$contents/Info.plist"

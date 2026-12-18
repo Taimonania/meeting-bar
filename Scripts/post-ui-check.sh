@@ -8,6 +8,13 @@ if [[ ! "$pr" =~ ^[1-9][0-9]*$ || ! -f "$evidence/result.txt" ]]; then
     exit 2
 fi
 
+result=$(< "$evidence/result.txt")
+case "$result" in
+    'Peekaboo Accessibility flows and app-rendered screenshots passed.' | \
+    'App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.') ;;
+    *) echo 'Post only screenshots from a completed UI fixture check.' >&2; exit 1 ;;
+esac
+
 export GH_TOKEN="$(gh auth token --user Taimonania)"
 test -n "$GH_TOKEN"
 repo=Taimonania/meeting-creator
@@ -53,8 +60,8 @@ done
 
 body="$scratch/comment.md"
 {
-    printf '## MeetingCreator UI check on nelf\n\n'
-    cat "$evidence/result.txt"
+    printf '## MeetingCreator UI fixture check\n\n'
+    printf '%s\n' "$result"
     printf '\nPR head `%s`.\n' "$revision"
     for image in "${images[@]}"; do
         name=${image##*/}

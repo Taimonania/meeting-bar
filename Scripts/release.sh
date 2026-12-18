@@ -11,7 +11,7 @@ restore_installed_app() {
 }
 trap restore_installed_app EXIT
 
-: "${DEVELOPER_ID_APPLICATION:?Set the Desk Layouter Developer ID Application signing identity.}"
+: "${DEVELOPER_ID_APPLICATION:?Set the Developer ID Application signing identity.}"
 : "${MACOS_PROVISIONING_PROFILE:?Set the MeetingCreator Developer ID provisioning profile path.}"
 version=$(plutil -extract CFBundleShortVersionString raw App/Info.plist)
 release_base=https://github.com/Taimonania/meeting-creator/releases
@@ -23,7 +23,7 @@ RELEASE_URL_PREFIX=${RELEASE_URL_PREFIX:-"$release_base/download/v$version/"}
 }
 [[ -f ${ENTRA_CONFIG:-App/Entra.default.json} ]] || { print -u2 'Missing MeetingCreator Entra configuration.'; exit 1; }
 
-profile=${NOTARY_KEYCHAIN_PROFILE:-DeskLayouterNotary}
+profile=${NOTARY_KEYCHAIN_PROFILE:-MeetingCreatorNotary}
 account=${SPARKLE_KEY_ACCOUNT:-meeting-bar}
 tools=".build/artifacts/sparkle/Sparkle/bin"
 swift package --disable-keychain --disable-netrc resolve >&2

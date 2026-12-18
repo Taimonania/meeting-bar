@@ -61,7 +61,7 @@ exits when the checks finish. Run `Scripts/ensure-installed-app.sh` afterward.
 
 ## Sign and release
 
-- Use the personal Developer ID Application identity used for Desk Layouter and its `DeskLayouterNotary` Keychain profile, or set `NOTARY_KEYCHAIN_PROFILE`.
+- Use a Developer ID Application signing identity and a notarytool Keychain profile. Set `NOTARY_KEYCHAIN_PROFILE` if the profile name differs from the default `MeetingCreatorNotary`.
 - In [Apple Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list), register the macOS explicit identifier `com.taimonania.meetingcreator`. In [Profiles](https://developer.apple.com/account/resources/profiles/list), generate the matching **Developer ID** profile for the signing certificate. The Keychain entitlement must authorize the app's prefixed identifier, typically through the team wildcard. Set `MACOS_PROVISIONING_PROFILE` to the downloaded profile path.
 - After resolving dependencies, generate the app's Sparkle signing key once with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account meeting-bar`. The private key stays in the signing Mac's Keychain.
 
@@ -77,4 +77,4 @@ Increment both bundle version fields for each release. Test Sparkle between sign
 
 ## Fixture UI check
 
-Run `Scripts/ui-check.sh` on nelf from the checkout you want to test. Add `--pr NUMBER` to publish the screenshots. The script builds an ad-hoc fixture app with a temporary preset store and fake Microsoft Graph responses. It uses Peekaboo's Accessibility bridge when available and always renders screenshots inside MeetingCreator. See the [verification skill](.agents/skills/meeting-creator-ui-check/SKILL.md) for the checks and permissions.
+Run `Scripts/ui-check.sh` on a macOS test host from the checkout you want to test. Add `--pr NUMBER` to publish only the isolated fixture captures. The script builds an ad-hoc fixture app with a temporary preset store and fake Microsoft Graph responses. It uses Peekaboo's Accessibility bridge when available and always renders screenshots inside MeetingCreator. See the [verification skill](.agents/skills/meeting-creator-ui-check/SKILL.md) for the checks and permissions.

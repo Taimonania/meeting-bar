@@ -19,9 +19,9 @@ private func resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates() throws {
     let a = Person(name: "Alice", email: "Alice@example.org")
     let b = Person(name: "Bob", email: "bob@example.org")
     let alias = Person(name: "Alice Alias", email: "alice@example.org")
-    let presets = [try Preset(name: "Team Nord", people: [a]),
+    let presets = [try Preset(name: "Team Alle", people: [a]),
                    try Preset(name: "All", people: [alias, b])]
-    try expect(try Preset.resolve(["team nord", "ALL"], in: presets) == [a, b])
+    try expect(try Preset.resolve(["team alle", "ALL"], in: presets) == [a, b])
     try expectMeetingError { try Preset.resolve(["missing"], in: presets) }
 }
 
