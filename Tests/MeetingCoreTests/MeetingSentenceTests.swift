@@ -145,6 +145,47 @@ private func resolutionChecks() async throws -> Int {
     return 10
 }
 
+func inviteSuggestionChecks() throws -> Int {
+    let rebar = Person(name: "Rebar Hassan", email: "rebar@example.invalid")
+    let nora = Person(name: "Nora Weiss", email: "nora@example.invalid")
+    let otherNora = Person(name: "Nora Klein", email: "nora-k@example.invalid")
+    let jonas = Person(name: "Jonas Keller", email: "jonas@example.invalid")
+    let preset = try Preset(name: "Jonas Team", people: [nora, jonas])
+    let directory = [rebar, nora, otherNora, jonas]
+    var fields = SentenceFields()
+    fields.presets = [preset.name]
+    fields.exclusions = ["Jonas"]
+    var selection = PeopleSelection()
+    selection.add(.preset(preset))
+    selection.setExcluded(jonas, true)
+    let missed = InviteSuggestions(
+        sentence: "Rebar um 16:30 treffen für eine halbe Stunde zum vorstellen der MeetingCreator App",
+        recognized: fields, presets: [preset]
+    )
+    try expect(missed.terms.contains("Rebar") && missed.people(in: directory, excluding: selection) == [rebar],
+               detail: "The missed name becomes a suggestion without changing recipients.")
+    try expect(selection.people == [nora], detail: "Suggestions never add invitations.")
+    let marked = InviteSuggestions(sentence: "Nora Weiss und Rebar, ohne Jonas", recognized: .init(), presets: [])
+    try expect(marked.people(in: directory, excluding: .init()) == [nora, rebar],
+               detail: "Full names resolve before ambiguous short forms and explicit exclusions stay excluded.")
+    let ambiguous = InviteSuggestions(sentence: "Nora und Reba treffen", recognized: .init(), presets: [])
+    try expect(ambiguous.people(in: directory, excluding: .init()).isEmpty,
+               detail: "Ambiguous names and partial words do not produce suggestions.")
+    let already = InviteSuggestions(sentence: "Jonas Team und Rebar ohne Jonas", recognized: fields, presets: [preset])
+    try expect(already.people(in: directory, excluding: selection) == [rebar] &&
+               !already.terms.contains("Jonas") && !already.terms.contains("Team"),
+               detail: "Preset names and excluded people are removed from the suggestion query.")
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let store = LocalStore(account: "suggestion-test", base: base)
+    try store.rememberInvitees([nora, rebar])
+    try store.rememberInvitees([rebar, jonas])
+    try expect(try store.recentInvitees() == [rebar, jonas, nora], detail: "Recent recipients are unique and most recent first.")
+    let otherStore = LocalStore(account: "other-account", base: base)
+    try expect(try otherStore.recentInvitees().isEmpty, detail: "Recent recipients do not cross accounts.")
+    return 7
+}
+
 func providerChecks() async throws -> Int {
     let binary = URL(filePath: "/opt/homebrew/bin/claude")
     let cases: [(SentenceProvider?, URL?, String?, Bool, SentenceProvider?)] = [
@@ -242,42 +283,4 @@ private struct SentenceFailure: LocalizedError {
 
 private func expect(_ condition: Bool, detail: String) throws {
     guard condition else { throw SentenceFailure(description: detail) }
-}
-
-func compareSentenceProviders() async throws {
-    print("Apple Intelligence: \(OnDeviceSentence.availability)")
-    guard OnDeviceSentence.isAvailable, let claude = await SentenceRecognition.findClaude(),
-          await SentenceRecognition.hasClaudeSubscription(claude) else {
-        throw SentenceFailure(description: "Both Apple Intelligence and the Claude subscription are required.")
-    }
-    let presets = [try Preset(name: "AGS Alle", people: [
-        Person(name: "Jonas Keller", email: "jonas@example.invalid"),
-        Person(name: "Lea Weiss", email: "lea@example.invalid"),
-    ])]
-    let cases: [(String, String, String, Int?, [String], [String], Bool?)] = [
-        ("Mit Rebar reden am Dienstag um 13 Uhr für 20min", "2026-12-22", "13:00", 20, ["Rebar"], [], nil),
-        ("Sprint Review morgen um 13:30 mit AGS Alle ohne Jonas, 45 min", "2026-12-19", "13:30", 45, [], ["Jonas"], nil),
-        ("Projektstart Montag um 9 für 1,5 h mit eva@example.invalid, Aufzeichnung aus",
-         "2026-12-21", "09:00", 90, ["eva@example.invalid"], [], false),
-        ("Budgetplanung übermorgen von 14:15 bis 15:00", "2026-12-20", "14:15", 45, [], [], nil),
-        ("Dienstag um 16 Uhr für 25 Minuten mit Lea und Jonas die Roadmap besprechen",
-         "2026-12-22", "16:00", 25, ["Lea", "Jonas"], [], nil),
-    ]
-    for (sentence, date, time, duration, people, excludes, recording) in cases {
-        print(sentence)
-        for provider in [SentenceProvider.apple, .claudeCode] {
-            let recognition = SentenceRecognition(preferred: provider, claude: claude, apiKey: nil)
-            let start = ContinuousClock.now
-            do {
-                let fields = try await recognition.extract(sentence, context: context, presets: presets)
-                let preset = sentence.contains("AGS Alle") ? ["AGS Alle"] : []
-                let matches = !fields.title.isEmpty && fields.date == date && fields.time == time &&
-                    fields.duration == duration && Set(fields.attendees) == Set(people) &&
-                    fields.presets == preset && fields.exclusions == excludes && fields.recording == recording
-                print("  \(provider.label) \(start.duration(to: .now)): \(matches ? "PASS" : "PARTIAL") \(fields)")
-            } catch {
-                print("  \(provider.label) \(start.duration(to: .now)): ERROR \(error.localizedDescription)")
-            }
-        }
-    }
 }

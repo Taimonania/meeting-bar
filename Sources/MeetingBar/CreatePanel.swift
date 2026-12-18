@@ -14,11 +14,13 @@ struct CreatePanel: View {
     let model: MenuModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Focus?
-    @State private var titleWidth: CGFloat = 285
+    @State private var titleRowWidth: CGFloat = 382
+    @State private var stampWidth: CGFloat = 90
     @State private var draft: SentenceResolution
     @State private var sentence: String
     @State private var request: ParseRequest?
     @State private var parsing = false
+    @State private var suggestedPeople: [Person] = []
     @State private var error: String?
     @State private var showFallbackHint = false
     @State private var calendarError = false
@@ -38,7 +40,9 @@ struct CreatePanel: View {
         let today = context.calendar.startOfDay(for: context.now)
         var draft = SentenceResolution(day: today)
         if model.filledFixture {
-            draft.title = "Sprint Review"
+            draft.title = model.timeFixture == .longTitle
+                ? "Startfreigabe der überarbeiteten MeetingCreator-App mit Auswertung des Pilotbetriebs, Zeitplan für die Teams-Einführung und Übergabe an den internen Support"
+                : "Sprint Review"
             draft.day = context.calendar.date(byAdding: .day, value: 1, to: today) ?? today
             draft.minutes = model.timeFixture == .normal ? 10 * 60 : 13 * 60 + 30
             draft.duration = model.timeFixture == .normal ? 90 : 45
@@ -116,33 +120,7 @@ struct CreatePanel: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .center) {
-                TextField("Titel", text: Binding(get: { draft.title }, set: {
-                    guard draft.title != $0 else { return }
-                    draft.title = $0
-                    rewrite()
-                }), axis: .vertical)
-                .font(.system(size: titleSize, weight: .semibold))
-                .lineLimit(1...2)
-                .textFieldStyle(.plain)
-                .focused($focus, equals: .title)
-                .modifier(InputSurface(focused: focus == .title, quiet: true))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
-                .accessibilityIdentifier("meeting.title")
-                Toggle(isOn: Binding(get: { draft.recording != false }, set: {
-                    draft.recording = $0
-                    rewrite()
-                })) {
-                    Text(draft.recording != false ? "● WIRD\nAUFGEZEICHNET" : "○ AUTOMATIK\nAUS")
-                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                        .multilineTextAlignment(.center)
-                }
-                .fixedSize(horizontal: true, vertical: true)
-                .toggleStyle(RecordingStamp())
-                .accessibilityLabel("Automatisch aufzeichnen und transkribieren")
-                .accessibilityIdentifier("meeting.record-automatically")
-            }
+            titleRow
             WeekStrip(calendar: calendar, today: context.now, week: week, selected: draft.day,
                       busy: busyTimes.map(\.interval), select: chooseDay, navigate: moveWeek)
                 .focusable()
@@ -164,6 +142,24 @@ struct CreatePanel: View {
                 rewrite()
             }), accessibilityScope: "attendees", includePresets: true,
                           initiallyExpanded: model.filledFixture ? ["ags alle"] : [])
+            if !suggestedPeople.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Vorgeschlagene Personen").font(.caption).foregroundStyle(.secondary)
+                    ChipFlow {
+                        ForEach(suggestedPeople) { person in
+                            personChoice(person) {
+                                draft.selection.add(.person(person))
+                                rewrite()
+                            }
+                            .accessibilityLabel("\(person.name) hinzufügen")
+                            .accessibilityIdentifier("attendees.suggestion.\(person.id)")
+                        }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("attendees.suggestions")
+            }
+
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,16 +170,51 @@ struct CreatePanel: View {
         }
     }
 
-    private var titleSize: CGFloat {
-        let title = draft.title as NSString
-        let bounds = CGSize(width: max(1, titleWidth - 8), height: CGFloat.greatestFiniteMagnitude)
-        for size in stride(from: CGFloat(23), through: 11, by: -1) {
-            let font = NSFont.systemFont(ofSize: size, weight: .semibold)
-            let height = title.boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                            attributes: [.font: font]).height
-            if height <= 2 * ceil(font.ascender - font.descender + font.leading) { return size }
+    private var titleRow: some View {
+        let inlineWidth = titleRowWidth - stampWidth - 10
+        let stacked = !titleFits(at: 12, width: inlineWidth)
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 5))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        let width = stacked ? titleRowWidth : inlineWidth
+        let fontSize = stride(from: CGFloat(23), through: 8, by: -1).first { titleFits(at: $0, width: width) } ?? 8
+        return layout {
+            TextField("Titel", text: Binding(get: { draft.title }, set: {
+                guard draft.title != $0 else { return }
+                draft.title = $0
+                rewrite()
+            }), axis: .vertical)
+            .font(.system(size: fontSize, weight: .semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .textFieldStyle(.plain)
+            .focused($focus, equals: .title)
+            .modifier(InputSurface(focused: focus == .title, quiet: true))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("meeting.title")
+
+            Toggle(isOn: Binding(get: { draft.recording != false }, set: {
+                draft.recording = $0
+                rewrite()
+            })) {
+                Text(draft.recording != false ? "● WIRD\nAUFGEZEICHNET" : "○ AUTOMATIK\nAUS")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .multilineTextAlignment(.center)
+            }
+            .fixedSize(horizontal: true, vertical: true)
+            .toggleStyle(RecordingStamp())
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { stampWidth = $0 }
+            .accessibilityLabel("Automatisch aufzeichnen und transkribieren")
+            .accessibilityIdentifier("meeting.record-automatically")
         }
-        return 10
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleRowWidth = $0 }
+    }
+
+    private func titleFits(at size: CGFloat, width: CGFloat) -> Bool {
+        let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let bounds = CGSize(width: max(1, width - 8), height: CGFloat.greatestFiniteMagnitude)
+        let height = (draft.title as NSString).boundingRect(
+            with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+        ).height
+        return height <= 3 * ceil(font.ascender - font.descender + font.leading)
     }
 
     private var sendSummary: some View {
@@ -206,7 +237,8 @@ struct CreatePanel: View {
                 }
                 .foregroundStyle(.secondary)
             } else if missingRequirement == nil {
-                Label("Nur für dich", systemImage: "person")
+                Label(suggestedPeople.isEmpty ? "Nur für dich" : "Übernimm eine vorgeschlagene Person, um sie einzuladen.",
+                      systemImage: "person")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("meeting.summary.people")
             }
@@ -256,25 +288,12 @@ struct CreatePanel: View {
                         .accessibilityIdentifier("sentence.issue.\(issue.id)")
                     ChipFlow() {
                         ForEach(issue.candidates) { person in
-                            Button {
+                            personChoice(person) {
                                 if issue.exclusion { draft.selection.setExcluded(person, true) }
                                 else { draft.selection.add(.person(person)) }
                                 draft.issues.removeAll { $0.id == issue.id }
                                 rewrite()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    InviteAvatars(people: [person])
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(person.name).fontWeight(.medium)
-                                        Text(person.email).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    .lineLimit(1)
-                                }
-                                .padding(.horizontal, 8).padding(.vertical, 4)
                             }
-                            .buttonStyle(.plain)
-                            .background(Color.accentColor.opacity(0.10), in: Capsule())
-                            .overlay { Capsule().strokeBorder(Color.accentColor.opacity(0.3)).allowsHitTesting(false) }
                             .accessibilityIdentifier("sentence.choose.\(issue.id).\(person.id)")
                         }
                     }
@@ -307,6 +326,23 @@ struct CreatePanel: View {
                 .accessibilityIdentifier("time.error")
         }
         pendingNotice
+    }
+
+    private func personChoice(_ person: Person, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                InviteAvatars(people: [person])
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(person.name).fontWeight(.medium)
+                    Text(person.email).font(.caption2).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .background(Color.accentColor.opacity(0.10), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.accentColor.opacity(0.3)).allowsHitTesting(false) }
     }
 
     private func attendeeSummary(_ people: [Person]) -> String {
@@ -452,6 +488,7 @@ struct CreatePanel: View {
 
     private func rewrite(clearConfirmation: Bool = true) {
         if clearConfirmation { model.created = nil; model.notice = nil }
+        suggestedPeople.removeAll { person in draft.selection.people.contains { $0.id == person.id } }
         request = nil
         parsing = false
         error = nil
@@ -507,6 +544,7 @@ struct CreatePanel: View {
         model.notice = nil
         error = nil
         showFallbackHint = false
+        suggestedPeople = []
         parsing = true
         request = ParseRequest(sentence: text, immediate: immediate)
     }
@@ -532,8 +570,8 @@ struct CreatePanel: View {
             let fields = try await recognition.extract(input, context: context, presets: presets)
             try Task.checkCancellation()
             let previouslySelected = draft.selection.people
-            let service = try await model.sentenceService()
-            var resolved = try await context.resolve(fields, presets: presets, search: service.search)
+            let session = try await model.sentenceSession()
+            var resolved = try await context.resolve(fields, presets: presets, search: session.service.search)
             for person in previouslySelected {
                 if resolved.selection.chips.contains(where: {
                     if case .person(let picked) = $0 { return picked.id == person.id && picked.name == picked.email }
@@ -554,6 +592,12 @@ struct CreatePanel: View {
             weekDay = resolved.day
             error = nil
             parsing = false
+            let lookup = InviteSuggestions(sentence: input, recognized: fields, presets: presets)
+            guard !lookup.terms.isEmpty else { return }
+            let local = (try? session.store.recentInvitees()) ?? []
+            let directory = (try? await session.service.searchNameParts(lookup.terms)) ?? []
+            guard !Task.isCancelled, self.request?.id == request.id else { return }
+            suggestedPeople = lookup.people(in: directory + local + presets.flatMap(\.people), excluding: draft.selection)
         } catch {
             if !Task.isCancelled, self.request?.id == request.id {
                 self.error = error.localizedDescription
@@ -596,6 +640,7 @@ struct CreatePanel: View {
                 if !model.popoverIsOpen || model.openCount != opening { model.created = nil }
                 draft = .init(day: calendar.startOfDay(for: context.now), recording: draft.recording)
                 weekDay = draft.day
+                suggestedPeople = []
                 rewrite(clearConfirmation: false)
                 sentence = ""
                 focus = .sentence

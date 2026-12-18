@@ -56,7 +56,7 @@ private enum RecordingPreference { case unspecified, on, off }
 @available(macOS 26, *)
 @Generable
 private struct GeneratedSentence {
-    @Guide(description: "Concise title using the original words, including the activity verb when present. Remove schedule details.")
+    @Guide(description: "Short German topic or purpose, including a purpose at the end. Omit people, schedule and generic meeting verbs. Use Treffen mit <name> only if no topic was stated.")
     var title: String
     @Guide(description: "Explicit date resolved to local YYYY-MM-DD, nil if absent")
     var date: String?
@@ -66,7 +66,7 @@ private struct GeneratedSentence {
     var end: String?
     @Guide(description: "Explicit duration such as 20 min or 1,5 h converted to whole minutes, nil if absent")
     var duration: Int?
-    @Guide(description: "Invited names, email addresses, or known presets exactly as written. For Mit Nora sprechen, return Nora. Use an empty list if no invitations are requested.")
+    @Guide(description: "All participating people, email addresses or known presets exactly as written, even without mit. For Nora um 10 treffen return Nora. Use [] if nobody is mentioned.")
     var attendees: [String]
     @Guide(description: "Verbatim names or emails excluded from the invited presets")
     var exclusions: [String]

@@ -115,6 +115,36 @@ public struct MeetingService: Sendable {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    public func searchNameParts(_ terms: [String]) async throws -> [Person] {
+        var people: [Person] = []
+        for offset in stride(from: 0, to: terms.count, by: 8) {
+            let filters = terms[offset..<min(offset + 8, terms.count)].flatMap { term -> [String] in
+                let value = term.replacingOccurrences(of: "'", with: "''")
+                return ["givenName", "surname", "displayName", "mail", "userPrincipalName"]
+                    .map { "\($0) eq '\(value)'" }
+            }
+            var request = GraphRequest(["users"])
+            request.query = [
+                .init(name: "$select", value: "displayName,mail,userPrincipalName"),
+                .init(name: "$filter", value: filters.joined(separator: " or ")),
+                .init(name: "$top", value: "999"),
+            ]
+            var visited = Set<URL>()
+            while true {
+                let page: Page<DirectoryUser> = try await decode(request)
+                people += page.value.compactMap(\.person)
+                guard let next = page.next else { break }
+                guard next.scheme == "https", next.host == "graph.microsoft.com", next.path == "/v1.0/users",
+                      visited.insert(next).inserted,
+                      let query = URLComponents(url: next, resolvingAgainstBaseURL: false)?.queryItems else {
+                    throw MeetingError.message("Microsoft Graph returned an invalid people page.")
+                }
+                request.query = query
+            }
+        }
+        return Preset.unique(people)
+    }
+
     public func busyTimes(in week: DateInterval) async throws -> [CalendarBusyTime] {
         let format = ISO8601DateFormatter()
         var request = GraphRequest(["me", "calendarView"])

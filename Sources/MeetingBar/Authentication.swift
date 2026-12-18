@@ -196,6 +196,17 @@ struct Session {
     let store: LocalStore
     let username: String
 
+    func create(_ draft: MeetingDraft) async throws -> CreatedMeeting {
+        do {
+            let result = try await service.create(draft)
+            try? store.rememberInvitees(draft.people)
+            return result
+        } catch let pending as RecordingPending {
+            try? store.rememberInvitees(draft.people)
+            throw pending
+        }
+    }
+
     func create(_ input: CreateInput) async throws -> CreatedMeeting {
         if let sentence = input.sentence {
             guard input.title == nil, input.start == nil, input.duration == nil,
@@ -215,7 +226,7 @@ struct Session {
             let start = try context.start(day: result.day, minutes: minutes)
             let mode = RecordingMode(automatic: input.recordAutomatically ?? result.recording,
                                      legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
-            return try await service.create(.init(title: result.title, start: start, duration: result.duration,
+            return try await create(.init(title: result.title, start: start, duration: result.duration,
                                                   people: result.selection.people, recordingMode: mode))
         }
         guard let title = input.title, let startText = input.start else {
@@ -228,7 +239,7 @@ struct Session {
         let people = try await service.resolve(input.attendees ?? [])
         let draft = MeetingDraft(title: title, start: start, duration: input.duration ?? 30,
                                  people: presetPeople + people, recordingMode: recordingMode)
-        return try await service.create(draft)
+        return try await create(draft)
     }
 }
 
