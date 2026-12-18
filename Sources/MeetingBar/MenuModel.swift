@@ -186,8 +186,8 @@ final class MenuModel {
         try await session().service.search(query)
     }
 
-    func sentenceService() async throws -> MeetingService {
-        try await session().service
+    func sentenceSession() async throws -> Session {
+        try await session()
     }
 
     func busyTimes(in week: DateInterval) async throws -> [CalendarBusyTime] {
@@ -198,7 +198,7 @@ final class MenuModel {
         await action {
             created = nil
             pending = nil
-            do { created = try await session().service.create(draft) }
+            do { created = try await session().create(draft) }
             catch let failure as RecordingPending {
                 pending = failure
                 notice = failure.reason

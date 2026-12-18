@@ -17,7 +17,7 @@ public struct LocalStore: Sendable {
     }
 
     public func savePreset(_ preset: Preset, replacing id: String? = nil) throws {
-        try withPresetLock {
+        try withWriteLock {
             var values = try presets()
             if let conflict = Preset.nameConflict(preset.name, replacing: id, in: values) {
                 throw MeetingError.message(conflict)
@@ -34,12 +34,24 @@ public struct LocalStore: Sendable {
     }
 
     public func deletePreset(_ id: String) throws {
-        try withPresetLock {
+        try withWriteLock {
             try save(presets().filter { $0.id != id }, as: "presets")
         }
     }
 
-    private func withPresetLock(_ update: () throws -> Void) throws {
+    public func recentInvitees() throws -> [Person] {
+        try read("recent-invitees", default: [])
+    }
+
+    public func rememberInvitees(_ people: [Person]) throws {
+        guard !people.isEmpty else { return }
+        try withWriteLock {
+            let recent = try Preset.unique(people + recentInvitees())
+            try save(Array(recent.prefix(50)), as: "recent-invitees")
+        }
+    }
+
+    private func withWriteLock(_ update: () throws -> Void) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let lock = directory.appending(path: "presets.lock")

@@ -94,6 +94,19 @@ private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
         "startswith(displayName,'O''Ne') or startswith(givenName,'O''Ne') or startswith(surname,'O''Ne') or startswith(mail,'O''Ne') or startswith(userPrincipalName,'O''Ne')")
 }
 
+private func searchesNamePartsWithExactFiltersAndPagination() async throws {
+    let fake = FakeGraph([
+        #"{"value":[{"displayName":"Rebar Hassan","mail":"rebar@example.invalid"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?$skiptoken=next"}"#,
+        #"{"value":[{"displayName":"A. O'Neil","mail":"oneil@example.invalid"}]}"#,
+    ])
+    let service = MeetingService(send: { try await fake.send($0) })
+    let matches = try await service.searchNameParts(["Rebar", "O'Neil"])
+    try expect(matches.map(\.id) == ["rebar@example.invalid", "oneil@example.invalid"])
+    let requests = await fake.requests
+    try expect(requests[0].query.first { $0.name == "$filter" }?.value?.contains("surname eq 'O''Neil'") == true)
+    try expect(requests[1].query == [.init(name: "$skiptoken", value: "next")])
+}
+
 private func rejectsPresetNameCollisionsWithoutOverwriting() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
@@ -299,14 +312,16 @@ struct MeetingCoreChecks {
         try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
         try await retriesRecordingWithoutPostingAnotherEvent()
         try await searchesDirectoryUsingEscapedPrefixFilters()
+        try await searchesNamePartsWithExactFiltersAndPagination()
         try persistsPresetEditsAndDeletesForTheSameAccount()
         try rejectsPresetNameCollisionsWithoutOverwriting()
         try await mapsRecordingModesAndChecksGraphReadBack()
         try await calendarViewReadsBusyBlocksAcrossPages()
         let count = try await sentenceChecks()
         let providerCount = try await providerChecks()
+        let suggestionCount = try inviteSuggestionChecks()
         let timeCount = try invitationTimeChecks()
-        print("13 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, and \(timeCount) invitation time cases passed.")
+        print("14 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, and \(timeCount) invitation time cases passed.")
     }
 }
 

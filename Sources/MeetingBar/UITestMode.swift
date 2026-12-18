@@ -14,7 +14,10 @@ enum PresetFixture: String {
     }
 }
 
-enum TimeFixture: String { case normal, dragging, edited, overlap, invalid }
+enum TimeFixture: String {
+    case normal, dragging, edited, overlap, invalid
+    case longTitle = "long-title"
+}
 
 struct UITestOptions {
     var timeFixture: TimeFixture?
@@ -33,7 +36,7 @@ struct UITestOptions {
             switch option {
             case "--ui-test-times":
                 guard let value = arguments.popFirst(), let fixture = TimeFixture(rawValue: value) else {
-                    throw MeetingError.message("Choose normal, dragging, edited, overlap, or invalid for --ui-test-times.")
+                    throw MeetingError.message("Choose normal, dragging, edited, overlap, invalid, or long-title for --ui-test-times.")
                 }
                 timeFixture = fixture
                 filled = true
@@ -370,12 +373,17 @@ private actor FixtureGraph {
         switch (request.method, request.path) {
         case ("GET", ["users"]):
             let filter = request.query.first { $0.name == "$filter" }?.value ?? ""
+            let quoted = filter.matches(of: /\beq '((?:[^']|'')+)'/).map {
+                String($0.1).replacingOccurrences(of: "''", with: "'").lowercased()
+            }
             let term = filter.components(separatedBy: ",'").dropFirst().first?
-                .components(separatedBy: "')").first?.replacingOccurrences(of: "''", with: "'") ?? ""
+                .components(separatedBy: "')").first?.replacingOccurrences(of: "''", with: "'").lowercased() ?? ""
             let directoryOnly = Person(name: "Carla Adler", email: "carla.adler@example.invalid")
             let matches = (Self.people + Self.group + [directoryOnly]).filter { person in
-                person.name.split(separator: " ").contains { $0.lowercased().hasPrefix(term.lowercased()) } ||
-                    person.email.hasPrefix(term.lowercased())
+                let name = person.name.lowercased()
+                let parts = name.split(separator: " ").map(String.init)
+                if !quoted.isEmpty { return quoted.contains { $0 == name || $0 == person.id || parts.contains($0) } }
+                return parts.contains { $0.hasPrefix(term) } || person.id.hasPrefix(term)
             }
             return try JSONSerialization.data(withJSONObject: [
                 "value": matches.map { ["displayName": $0.name, "mail": $0.email] }
