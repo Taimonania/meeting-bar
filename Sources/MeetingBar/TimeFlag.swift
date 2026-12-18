@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import MeetingCore
 import SwiftUI
 
@@ -6,51 +7,28 @@ struct TimeFlag: View {
     let time: InvitationTime
     let highlighted: Set<InvitationTime.Field>
     let pointer: CGFloat
-    @Binding var editing: InvitationTime.Field?
     let edit: (InvitationTime.Field, String, Int) -> String
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 ForEach(InvitationTime.Field.allCases, id: \.self) { field in
                     VStack(spacing: 1) {
                         Text(label(field)).font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.white.opacity(0.70))
                             .accessibilityHidden(true)
-                        if editing == field {
-                            TimeFlagInput(value: time.display(field), label: label(field),
-                                          identifier: "time.input.\(field.rawValue)") { text, step in
-                                let rendered = edit(field, text, step)
-                                if step == 0 { editing = nil }
-                                return rendered
-                            } cancel: {
-                                if editing == field { editing = nil }
-                            }
-                            .frame(height: 22)
-                            .help("↩ übernehmen, Esc abbrechen, ↑↓ um 15 Minuten ändern")
-                        } else {
-                            Button { editing = field } label: {
-                                Text(time.display(field))
-                                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(highlighted.contains(field) ? .yellow : .white)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                                    .padding(.horizontal, 3)
-                                    .frame(maxWidth: .infinity, minHeight: 22)
-                                    .background(.white.opacity(highlighted.contains(field) ? 0.22 : 0.10),
-                                                in: RoundedRectangle(cornerRadius: 4))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(label(field))
-                            .accessibilityValue(time.display(field))
-                            .accessibilityIdentifier("time.edit.\(field.rawValue)")
+                        TimeFlagInput(value: time.display(field), label: label(field),
+                                      identifier: "time.input.\(field.rawValue)", accented: highlighted.contains(field)) {
+                            edit(field, $0, $1)
                         }
+                        .frame(height: 25)
+                        .help("↩ oder Tab übernehmen, Esc abbrechen, ↑↓ um 15 Minuten ändern")
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(minWidth: field == .duration ? 92 : 56, maxWidth: .infinity)
                 }
             }
-            .padding(6)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
             .background(Self.ink, in: RoundedRectangle(cornerRadius: 8))
             Canvas { context, _ in
                 let triangle = Path { path in
@@ -82,20 +60,18 @@ private struct TimeFlagInput: NSViewRepresentable {
     let value: String
     let label: String
     let identifier: String
+    let accented: Bool
     let commit: (String, Int) -> String
-    let cancel: () -> Void
 
     func makeNSView(context: Context) -> Field {
         let field = Field(string: value)
         field.delegate = context.coordinator
-        field.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        field.font = Self.font
         field.alignment = .center
         field.usesSingleLineMode = true
         field.isBordered = false
         field.isBezeled = false
-        field.drawsBackground = true
-        field.backgroundColor = .textBackgroundColor
-        field.textColor = .textColor
+        field.drawsBackground = false
         field.focusRingType = .none
         field.setAccessibilityLabel(label)
         field.setAccessibilityIdentifier(identifier)
@@ -104,22 +80,83 @@ private struct TimeFlagInput: NSViewRepresentable {
     }
 
     func updateNSView(_ field: Field, context: Context) {
-        if context.coordinator.input.value != value {
-            field.stringValue = value
-            (field.currentEditor() as? NSTextView)?.string = value
-        }
+        if context.coordinator.input.value != value { field.showValue(value) }
+        let color: NSColor = accented ? .systemYellow : .white
+        if field.textColor != color { field.textColor = color }
         context.coordinator.input = self
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(input: self) }
 
+    private static let font: NSFont = {
+        let base = NSFont.systemFont(ofSize: 17, weight: .semibold)
+        let rounded = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
+        let features = [[NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                         NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector]]
+        let descriptor = rounded.addingAttributes([.featureSettings: features])
+        return NSFont(descriptor: descriptor, size: 17) ?? base
+    }()
+
     final class Field: NSTextField {
+        private var hovered = false
+        private var tracking: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+            super.updateTrackingAreas()
+        }
+
+        override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+        override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            if currentEditor() != nil {
+                NSColor.controlAccentColor.setFill()
+                let y = isFlipped ? bounds.maxY - 2 : bounds.minY + 1
+                NSBezierPath(rect: NSRect(x: 4, y: y, width: max(0, bounds.width - 8), height: 1.5)).fill()
+            } else if hovered {
+                NSColor.white.withAlphaComponent(0.08).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 4, yRadius: 4).fill()
+            }
+            super.draw(dirtyRect)
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            selectEntireValueAfterFocus()
+            return true
+        }
+
+        override func selectText(_ sender: Any?) {
+            super.selectText(sender)
+            selectEntireValueAfterFocus()
+        }
+
+        private func selectEntireValueAfterFocus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let editor = currentEditor() as? NSTextView,
+                      window?.firstResponder === editor else { return }
+                editor.selectAll(nil)
+                needsDisplay = true
+            }
+        }
+
+        fileprivate func showValue(_ value: String) {
+            stringValue = value
+            (currentEditor() as? NSTextView)?.string = value
+        }
+
         override func accessibilityPerformConfirm() -> Bool { performEdit(step: 0) }
         override func accessibilityPerformIncrement() -> Bool { performEdit(step: 15) }
         override func accessibilityPerformDecrement() -> Bool { performEdit(step: -15) }
         override func accessibilityPerformCancel() -> Bool {
             guard let coordinator = delegate as? Coordinator else { return false }
-            coordinator.input.cancel()
+            showValue(coordinator.input.value)
+            (currentEditor() as? NSTextView)?.selectAll(nil)
             return true
         }
 
@@ -127,22 +164,11 @@ private struct TimeFlagInput: NSViewRepresentable {
             guard let coordinator = delegate as? Coordinator else { return false }
             let editor = editor ?? currentEditor() as? NSTextView
             guard editor?.hasMarkedText() != true else { return false }
-            let rendered = coordinator.input.commit(editor?.string ?? stringValue, step)
-            if step != 0 {
-                stringValue = rendered
-                editor?.string = rendered
-                editor?.selectAll(nil)
-            }
+            let text = editor?.string ?? stringValue
+            if step == 0 && text == coordinator.input.value { return true }
+            showValue(coordinator.input.commit(text, step))
+            editor?.selectAll(nil)
             return true
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, self.window === window else { return }
-                if window.makeFirstResponder(self) { self.selectText(nil) }
-            }
         }
     }
 
@@ -151,6 +177,10 @@ private struct TimeFlagInput: NSViewRepresentable {
 
         init(input: TimeFlagInput) { self.input = input }
 
+        func controlTextDidEndEditing(_ notification: Notification) {
+            (notification.object as? Field)?.needsDisplay = true
+        }
+
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             guard let field = control as? Field else { return false }
             switch command {
@@ -158,6 +188,14 @@ private struct TimeFlagInput: NSViewRepresentable {
             case #selector(NSResponder.insertNewline(_:)): return field.performEdit(step: 0, editor: textView)
             case #selector(NSResponder.moveUp(_:)): return field.performEdit(step: 15, editor: textView)
             case #selector(NSResponder.moveDown(_:)): return field.performEdit(step: -15, editor: textView)
+            case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+                guard field.performEdit(step: 0, editor: textView) else { return false }
+                if command == #selector(NSResponder.insertTab(_:)) {
+                    field.window?.selectKeyView(following: field)
+                } else {
+                    field.window?.selectKeyView(preceding: field)
+                }
+                return true
             default: return false
             }
         }

@@ -3,7 +3,7 @@ import MeetingCore
 import SwiftUI
 
 struct CreatePanel: View {
-    private enum Focus: Hashable { case sentence, week }
+    private enum Focus: Hashable { case sentence, title, week }
 
     let model: MenuModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -93,6 +93,7 @@ struct CreatePanel: View {
                 .accessibilityIdentifier("sentence.discard-issues")
             }
             result
+            sendSummary
             sendButton
         }
         .defaultFocus($focus, .sentence)
@@ -110,6 +111,7 @@ struct CreatePanel: View {
                 TextField("Sprint Review morgen 13:30 mit AGS Alle …", text: Binding(
                     get: { sentence },
                     set: {
+                        guard sentence != $0 else { return }
                         sentence = $0
                         error = nil
                         fallbackFailed = false
@@ -127,7 +129,7 @@ struct CreatePanel: View {
                 }
             }
             .padding(10)
-            .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
+            .modifier(InputSurface(focused: focus == .sentence))
             if fallbackFailed {
                 Text("Freie Eingabe braucht Apple Intelligence.")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -140,12 +142,15 @@ struct CreatePanel: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .center) {
                 TextField("Titel", text: Binding(get: { draft.title }, set: {
+                    guard draft.title != $0 else { return }
                     draft.title = $0
                     rewrite()
                 }), axis: .vertical)
                 .font(.system(size: titleSize, weight: .semibold))
                 .lineLimit(1...2)
                 .textFieldStyle(.plain)
+                .focused($focus, equals: .title)
+                .modifier(InputSurface(focused: focus == .title, quiet: true))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
                 .accessibilityIdentifier("meeting.title")
@@ -177,15 +182,9 @@ struct CreatePanel: View {
                 }
             TimeBand(time: time, busy: dayBusy.map(\.range), fixtureDragging: model.timeFixture == .dragging,
                      moveDay: moveDay, update: updateTime, edit: editTime)
-            HStack {
-                Text(daySummary).font(.callout.weight(.medium))
-                    .accessibilityIdentifier("meeting.summary")
-                if calendarError {
-                    Image(systemName: "exclamationmark.calendar")
-                        .help("Kalenderbelegung nicht verfügbar")
-                        .accessibilityLabel("Kalenderbelegung nicht verfügbar")
-                }
-                Spacer(minLength: 0)
+            if calendarError {
+                Label("Kalenderbelegung nicht verfügbar", systemImage: "exclamationmark.calendar")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(conflicts.enumerated()), id: \.offset) { _, event in
                 Label {
@@ -229,16 +228,70 @@ struct CreatePanel: View {
         return 10
     }
 
+    private var sendSummary: some View {
+        let people = draft.selection.people
+        return VStack(alignment: .leading, spacing: 5) {
+            if let missing = missingRequirement {
+                Label(missing, systemImage: "info.circle")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("meeting.summary.hint")
+            } else {
+                Label(scheduleSummary, systemImage: "calendar")
+                    .fontWeight(.medium)
+                    .accessibilityIdentifier("meeting.summary.time")
+            }
+            if !people.isEmpty {
+                HStack(spacing: 7) {
+                    InviteAvatars(people: people)
+                    Text(attendeeSummary(people)).lineLimit(1)
+                        .accessibilityIdentifier("meeting.summary.people")
+                }
+                .foregroundStyle(.secondary)
+            } else if missingRequirement == nil {
+                Label("Nur für dich", systemImage: "person")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("meeting.summary.people")
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meeting.summary")
+    }
+
+    private func attendeeSummary(_ people: [Person]) -> String {
+        let selection = draft.selection
+        for chip in selection.chips {
+            guard case .preset(let preset) = chip else { continue }
+            let included = Set(preset.people.filter { !selection.isExcluded($0) }.map(\.id))
+            guard !included.isEmpty else { continue }
+            let rest = people.filter { !included.contains($0.id) }.count
+            return "mit \(preset.name) (\(included.count))" + others(rest)
+        }
+        guard let first = people.first else { return "Nur für dich" }
+        return "mit \(first.name)" + others(people.count - 1)
+    }
+
+    private func others(_ count: Int) -> String {
+        switch count {
+        case 0: ""
+        case 1: " und einer weiteren Person"
+        default: " und \(count) weiteren"
+        }
+    }
+
     private var sendButton: some View {
-        let unavailable = missingRequirement ?? (model.busy ? "Wird gesendet …" : nil)
-        return InvitationActionButton(label: unavailable ?? sendLabel, shortcut: .return, hint: "⌘↩",
-                                      unavailable: unavailable != nil, action: send)
+        InvitationActionButton(label: model.busy ? "Wird gesendet …" : sendLabel, shortcut: .return, hint: "⌘↩",
+                               unavailable: missingRequirement != nil || model.busy, action: send)
             .accessibilityIdentifier("meeting.create")
     }
 
     private var sendLabel: String {
         switch draft.selection.people.count {
-        case 0: draft.selection.chips.isEmpty ? "Meeting für mich erstellen" : "An 0 Personen senden"
+        case 0: "Meeting für mich erstellen"
         case 1: "An 1 Person senden"
         case let count: "An \(count) Personen senden"
         }
@@ -246,11 +299,13 @@ struct CreatePanel: View {
 
     private var missingRequirement: String? {
         if parsing { return "Satz wird verstanden …" }
-        if model.pending != nil { return "Aufzeichnung bestätigen …" }
-        if error != nil { return "Satz prüfen …" }
-        if !draft.issues.isEmpty { return "Personen oder Gruppen prüfen …" }
-        if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Titel fehlt …" }
-        guard let minutes = draft.minutes else { return "Uhrzeit fehlt …" }
+        if model.pending != nil { return "Bestätige die Aufzeichnung des letzten Meetings." }
+        if error != nil { return "Prüfe die Satzzeile." }
+        if !draft.issues.isEmpty { return "Prüfe die offenen Personen oder Gruppen." }
+        if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return draft.minutes == nil ? "Gib dem Meeting einen Titel und wähle eine Uhrzeit." : "Gib dem Meeting einen Titel."
+        }
+        guard let minutes = draft.minutes else { return "Wähle die Uhrzeit für dein Meeting." }
         do {
             try time.checkCalendarDay(draft.day, using: context)
             _ = try context.start(day: draft.day, minutes: minutes)
@@ -295,11 +350,12 @@ struct CreatePanel: View {
         }
     }
 
-    private var daySummary: String {
-        let local = inviteDate(draft.day, "EEEE, d. MMM", calendar: calendar)
+    private var scheduleSummary: String {
+        let date = inviteDate(draft.day, "EE d. MMM", calendar: calendar)
         let relative = context.dayLabel(draft.day)
-        if relative == "heute" || relative == "morgen" { return "\(relative.capitalized) · \(local)" }
-        return local
+        let day = ["heute", "morgen", "übermorgen"].contains(relative)
+            ? "\(relative.capitalized), \(date)" : date
+        return "\(day) · \(time.display(.start))–\(time.display(.end)) (\(time.display(.duration)))"
     }
 
     private var dayBusy: [(range: Range<Int>, title: String)] {
@@ -439,7 +495,7 @@ struct CreatePanel: View {
               let start = try? context.start(day: draft.day, minutes: minutes) else { return }
         let outgoing = MeetingDraft(title: draft.title, start: start, duration: draft.duration,
                                     people: draft.selection.people, recordingMode: draft.recording == false ? .off : .videoAndTranscript)
-        let summary = "\(daySummary), \(time.display(.start))–\(time.display(.end)) · \(time.display(.duration))"
+        let summary = scheduleSummary
         Task {
             await model.create(outgoing)
             if model.created != nil || model.pending != nil {

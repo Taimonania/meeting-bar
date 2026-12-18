@@ -111,7 +111,23 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidShow(_ notification: Notification) {
-        capturePopover()
+        if testOptions?.verifyTimeTabs == true, let view = popover.contentViewController?.view,
+           let window = view.window {
+            Task {
+                do {
+                    try await Task.sleep(for: .milliseconds(100))
+                    try await UITestOptions.verifyTimeTabs(in: window, view: view)
+                    capturePopover()
+                    NSApp.terminate(nil)
+                } catch {
+                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                    if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
+                    exit(EXIT_FAILURE)
+                }
+            }
+        } else {
+            capturePopover()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

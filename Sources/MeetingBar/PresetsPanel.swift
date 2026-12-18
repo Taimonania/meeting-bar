@@ -104,7 +104,7 @@ struct PresetsPanel: View {
                     .font(.system(size: 22, weight: .semibold))
                     .textFieldStyle(.plain)
                     .padding(8)
-                    .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                    .modifier(InputSurface(focused: focusName))
                     .focused($focusName)
                     .accessibilityLabel("Name der Vorlage")
                     .accessibilityIdentifier("presets.name")

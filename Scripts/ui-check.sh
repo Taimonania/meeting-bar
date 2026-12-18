@@ -76,7 +76,11 @@ cleanup() {
     if [[ "$status" != 0 && -n "$pid" ]]; then capture failure || true; fi
     stop_app
     rm -rf "$scratch"
+    if ! Scripts/ensure-installed-app.sh 2>&1 | tee "$output/installed-app.log"; then
+        if [[ "$status" == 0 ]]; then status=1; fi
+    fi
     echo "Evidence: $output"
+    exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -146,9 +150,9 @@ if $ax_available; then
     verify --on meeting.week --exists
     verify --on week.day.0 --exists
     verify --on meeting.time-band --exists
-    verify --on time.edit.start --exists
-    verify --on time.edit.end --exists
-    verify --on time.edit.duration --exists
+    verify --on time.input.start --exists
+    verify --on time.input.end --exists
+    verify --on time.input.duration --exists
     verify --on meeting.record-automatically --exists
     set_value meeting.sentence 'UI fixture meeting morgen 13:30'
     verify --on meeting.title --value-equals 'UI fixture meeting'

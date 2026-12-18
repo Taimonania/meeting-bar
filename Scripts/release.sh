@@ -2,6 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+restore_installed_app() {
+    local release_status=$?
+    if ! Scripts/ensure-installed-app.sh >&2 && [[ "$release_status" == 0 ]]; then
+        release_status=1
+    fi
+    exit "$release_status"
+}
+trap restore_installed_app EXIT
+
 : "${DEVELOPER_ID_APPLICATION:?Set the Desk Layouter Developer ID Application signing identity.}"
 : "${MACOS_PROVISIONING_PROFILE:?Set the Meeting Bar Developer ID provisioning profile path.}"
 version=$(plutil -extract CFBundleShortVersionString raw App/Info.plist)

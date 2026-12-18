@@ -13,6 +13,10 @@ Use a clean checkout of the PR head on nelf (`ssh nelf@100.108.201.75`). Leave o
 - **App-rendered screenshots only** means the run captured New meeting, Invite presets, and signed out. The Accessibility flow remains unverified. Read `bridge.json` and `permissions.json` in the printed evidence directory. Re-run with `--require-ax` when the Peekaboo.app bridge has Accessibility and nelf's GUI session is available. Screen Recording is optional.
 - An interaction failure exits nonzero and keeps the logs and any available failure screenshot. Check that the Accessibility identifier still belongs to the same action before updating a selector.
 
+On the MacBook, launch the fixture with `--ui-test --ui-test-time-tabs --screenshot /path/to/flag-focus.png` to verify the flag's Tab order and capture focus on End. This fixture uses key events inside its own window and exits after the check.
+
+After manual fixture or Sparkle checks, stop the fixture process you started and run `Scripts/ensure-installed-app.sh`. Record its normal-mode result in the report. The regular UI check runs this step during cleanup and records it in `installed-app.log`.
+
 Use role-independent identifiers. Keep identifiers like `navigation.new-meeting`, `meeting.create`, `attendees.search`, and `presets.save` when rearranging controls or changing their labels. The routine uses fixture Graph responses and cannot verify live Microsoft behavior.
 
 For an isolated screenshot, launch the build executable with `--ui-test --ui-test-snapshot-only --screenshot /path/to/panel.png`. Add `--ui-test-signed-out` or `--ui-test-page invite-presets` to choose another state. Without snapshot-only, the popover stays open and `SIGUSR1` refreshes the PNG for that fixture process.

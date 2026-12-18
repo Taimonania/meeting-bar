@@ -23,6 +23,7 @@ struct UITestOptions {
     var signedOut = false
     var showPresets = false
     var snapshotOnly = false
+    var verifyTimeTabs = false
     var screenshot: URL?
 
     init(arguments: ArraySlice<String>) throws {
@@ -35,6 +36,11 @@ struct UITestOptions {
                 }
                 timeFixture = fixture
                 filled = true
+                showPresets = false
+            case "--ui-test-time-tabs":
+                verifyTimeTabs = true
+                filled = true
+                timeFixture = .normal
                 showPresets = false
             case "--ui-test-filled":
                 filled = true
@@ -66,6 +72,98 @@ struct UITestOptions {
         if snapshotOnly && screenshot == nil {
             throw MeetingError.message("Provide --screenshot with --ui-test-snapshot-only.")
         }
+    }
+
+    @MainActor
+    static func verifyTimeTabs(in window: NSWindow, view: NSView) async throws {
+        func find(_ id: String, in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+            for child in view.subviews {
+                if let field = find(id, in: child) { return field }
+            }
+            return nil
+        }
+
+        guard let start = find("time.input.start", in: view), let end = find("time.input.end", in: view),
+              let duration = find("time.input.duration", in: view) else {
+            throw MeetingError.message("The time flag did not expose all three text fields.")
+        }
+
+        func focused(_ field: NSTextField) -> Bool {
+            window.firstResponder === field || (field.currentEditor() != nil && window.firstResponder === field.currentEditor())
+        }
+
+        func fullySelected(_ field: NSTextField) -> Bool {
+            guard let editor = field.currentEditor() as? NSTextView else { return false }
+            return editor.selectedRange() == NSRange(location: 0, length: editor.string.utf16.count)
+        }
+
+        func require(_ condition: Bool, _ message: String) throws {
+            if !condition { throw MeetingError.message(message) }
+        }
+
+        func sendKey(_ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) async throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                               isARepeat: false, keyCode: keyCode) else {
+                throw MeetingError.message("Could not construct a key event for the fixture window.")
+            }
+            window.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        func sendTab(backward: Bool = false) async throws {
+            try await sendKey(48, backward ? "\u{19}" : "\t", modifiers: backward ? .shift : [])
+        }
+
+        window.recalculateKeyViewLoop()
+        window.selectKeyView(preceding: start)
+        try require(!focused(start) && !focused(end) && !focused(duration), "A field before the flag needs focus.")
+        try await sendTab()
+        try require(focused(start), "Tab should enter the flag at start.")
+        guard let editor = start.currentEditor() as? NSTextView else {
+            throw MeetingError.message("Start needs an active field editor.")
+        }
+        try require(fullySelected(start), "Focus should select the entire start value. Selected range: \(editor.selectedRange()).")
+        editor.string = "1030"
+        try await sendTab()
+        try require(focused(end) && fullySelected(end), "Tab should move to end and select its entire value.")
+        try require(start.stringValue == "10:30" && end.stringValue == "12:00", "Tab should commit start and preserve the duration.")
+        try await sendTab()
+        try require(focused(duration) && fullySelected(duration), "Tab should move to duration and select its entire value.")
+        try await sendTab(backward: true)
+        try require(focused(end), "Shift-Tab should move from duration to end.")
+        try await sendTab(backward: true)
+        try require(focused(start), "Shift-Tab should move from end to start.")
+        try await sendTab()
+        try await sendTab()
+        try await sendTab()
+        try require(!focused(start) && !focused(end) && !focused(duration), "Tab should leave the flag after duration.")
+        try await sendTab(backward: true)
+        try require(focused(duration), "Shift-Tab from the next control should return to duration.")
+
+        guard let token = find("attendees.search", in: view), window.makeFirstResponder(token),
+              let tokenEditor = token.currentEditor() as? NSTextView else {
+            throw MeetingError.message("The attendee token field needs focus.")
+        }
+        tokenEditor.insertText("Carla", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(500))
+        try require(tokenEditor.string == "Carla", "The token field should accept the directory query.")
+        try await sendKey(125, "\u{F701}")
+        try await sendKey(36, "\r")
+        try require(tokenEditor.string.isEmpty, "Return should accept the highlighted directory result.")
+        if let sentence = find("meeting.sentence", in: view) {
+            try require(sentence.stringValue.contains("carla@example.invalid"), "Down and Return should add the second match.")
+            try await sendKey(51, "\u{7F}")
+            try require(!sentence.stringValue.contains("carla@example.invalid"), "Backspace should remove the last person.")
+            print("Token navigation selected the second suggestion and removed it with Backspace.")
+        } else {
+            try await sendKey(51, "\u{7F}")
+        }
+        try require(window.makeFirstResponder(end), "The screenshot should show focus on end.")
+        try await Task.sleep(for: .milliseconds(50))
+        try require(focused(end), "End should remain focused for the screenshot.")
+        print("Time flag Tab order, whole-value selection, and commit passed.")
     }
 
     @MainActor
@@ -177,7 +275,8 @@ private actor FixtureGraph {
             let filter = request.query.first { $0.name == "$filter" }?.value ?? ""
             let term = filter.components(separatedBy: ",'").dropFirst().first?
                 .components(separatedBy: "')").first?.replacingOccurrences(of: "''", with: "'") ?? ""
-            let matches = (Self.people + Self.group).filter { person in
+            let directoryOnly = Person(name: "Carla Adler", email: "carla.adler@example.invalid")
+            let matches = (Self.people + Self.group + [directoryOnly]).filter { person in
                 person.name.split(separator: " ").contains { $0.lowercased().hasPrefix(term.lowercased()) } ||
                     person.email.hasPrefix(term.lowercased())
             }

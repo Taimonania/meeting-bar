@@ -14,84 +14,88 @@ struct PeoplePicker: View {
     @State private var matches: [Person] = []
     @State private var matchedTerm: String?
     @State private var searchStatus: String?
+    @State private var focused = false
+    @State private var focusRequest = 0
+    @State private var highlighted = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !selection.chips.isEmpty {
-                ChipFlow {
-                    ForEach(selection.chips) { chip in
-                        InviteChipView(chip: chip, accessibilityScope: accessibilityScope,
-                                       excluded: selection.presetPeople.filter(selection.isExcluded).map(\.id),
-                                       expanded: isExpanded(chip), showPersonAvatar: showPersonAvatars,
-                                       expand: { toggleExpansion(chip) },
-                                       remove: { selection.remove(chip) })
-                    }
-                }
+            ChipFlow {
                 ForEach(selection.chips) { chip in
-                    if case .preset(let preset) = chip, expanded.contains(preset.id) {
-                        ChipFlow {
-                            ForEach(preset.people) { person in
-                                let excluded = selection.isExcluded(person)
-                                Button {
-                                    selection.setExcluded(person, !excluded)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text(person.name).strikethrough(excluded)
-                                        Image(systemName: excluded ? "arrow.uturn.backward" : "xmark")
-                                            .font(.system(size: 9, weight: .semibold))
-                                    }
-                                    .modifier(PillSurface(color: .secondary))
-                                    .opacity(excluded ? 0.65 : 1)
+                    InviteChipView(chip: chip, accessibilityScope: accessibilityScope,
+                                   excluded: selection.presetPeople.filter(selection.isExcluded).map(\.id),
+                                   expanded: isExpanded(chip), showPersonAvatar: showPersonAvatars,
+                                   expand: { toggleExpansion(chip) },
+                                   remove: { selection.remove(chip) })
+                }
+                HStack(spacing: 5) {
+                    Image(systemName: "plus").font(.caption.weight(.medium))
+                        .foregroundStyle(focused ? Color.accentColor : .secondary)
+                        .accessibilityHidden(true)
+                    PeopleSearchField(query: $query, focused: $focused, focusRequest: focusRequest,
+                                      identifier: "\(accessibilityScope).search",
+                                      label: includePresets ? "Person oder Gruppe hinzufügen" : "Person hinzufügen",
+                                      submit: submit, move: moveHighlight, cancel: { query = "" },
+                                      removeLast: { selection.removeLast() })
+                        .frame(width: inputWidth, height: 18)
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 26)
+                .modifier(InputSurface(focused: focused, token: true))
+                .contentShape(Capsule())
+                .onTapGesture { if !focused { focusRequest += 1 } }
+            }
+
+            ForEach(selection.chips) { chip in
+                if case .preset(let preset) = chip, expanded.contains(preset.id) {
+                    ChipFlow {
+                        ForEach(preset.people) { person in
+                            let excluded = selection.isExcluded(person)
+                            Button {
+                                selection.setExcluded(person, !excluded)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(person.name).strikethrough(excluded)
+                                    Image(systemName: excluded ? "arrow.uturn.backward" : "xmark")
+                                        .font(.system(size: 9, weight: .semibold))
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(excluded ? "\(person.name) wieder einladen" : "\(person.name) ausladen")
-                                .accessibilityIdentifier("\(accessibilityScope).member.\(preset.id).\(person.id)")
+                                .modifier(PillSurface(color: .secondary))
+                                .opacity(excluded ? 0.65 : 1)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(excluded ? "\(person.name) wieder einladen" : "\(person.name) ausladen")
+                            .accessibilityIdentifier("\(accessibilityScope).member.\(preset.id).\(person.id)")
                         }
-                        .padding(.leading, 8)
                     }
+                    .padding(.leading, 8)
                 }
             }
-            HStack {
-                Image(systemName: "plus").foregroundStyle(.secondary).accessibilityHidden(true)
-                PeopleSearchField(query: $query, identifier: "\(accessibilityScope).search", submit: submit,
-                                  placeholder: includePresets ? "Person oder Gruppe hinzufügen …" : "Person hinzufügen …",
-                                  removeLast: { selection.removeLast() })
-                if Person.isAddress(term) {
-                    Button("E-Mail hinzufügen") { add(.person(.init(name: term, email: term))) }
-                        .accessibilityIdentifier("\(accessibilityScope).add-email")
+
+            if !suggestions.isEmpty {
+                VStack(spacing: 1) {
+                    ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, result in
+                        suggestion(result, selected: highlighted == index)
+                    }
                 }
-            }
-            if let searchStatus { Text(searchStatus).font(.caption) }
-            if (matchedTerm == term && !availableMatches.isEmpty) || !matchingPresets(term).isEmpty {
-                VStack(alignment: .leading) {
-                    ForEach(matchingPresets(term)) { preset in
-                        Button { add(.preset(preset)) } label: {
-                            Label(preset.name, systemImage: "person.2")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("\(accessibilityScope).result.preset.\(preset.id)")
-                    }
-                    ForEach(matchedTerm == term ? availableMatches : []) { person in
-                        Button { add(.person(person)) } label: {
-                            VStack(alignment: .leading) {
-                                Text(person.name)
-                                Text(person.email).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("\(accessibilityScope).result.\(person.id)")
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(3)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.13))
+                        .allowsHitTesting(false)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("\(accessibilityScope).suggestions")
+            } else if let searchStatus {
+                Text(searchStatus).font(.caption).foregroundStyle(.secondary)
             }
         }
         .onAppear { expanded.formUnion(initiallyExpanded) }
+        .onChange(of: query) { highlighted = 0 }
         .task(id: query) {
             matches = []
             matchedTerm = nil
             searchStatus = nil
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let term = term
             guard term.count >= 2, !Person.isAddress(term) else { return }
             searchStatus = "Microsoft-Verzeichnis wird durchsucht …"
             do {
@@ -107,25 +111,79 @@ struct PeoplePicker: View {
         }
     }
 
-    private func submit(_ input: String) {
-        let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if Person.isAddress(term) { add(.person(.init(name: term, email: term))) }
-        else if let preset = matchingPresets(term).first(where: { $0.name.caseInsensitiveCompare(term) == .orderedSame }) {
-            add(.preset(preset))
-        } else if matchedTerm == term, let first = availableMatches.first { add(.person(first)) }
-        else if let preset = matchingPresets(term).first { add(.preset(preset)) }
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var inputWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 13)
+        let text = query.isEmpty ? "Hinzufügen" : query
+        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        return min(292, max(75, ceil(width) + 10))
     }
 
-    private var availableMatches: [Person] {
-        let selected = Set(selection.people.map(\.id))
-        return matches.filter { !selected.contains($0.id) }
-    }
-
-    private func matchingPresets(_ term: String) -> [Preset] {
-        guard includePresets, !term.isEmpty else { return [] }
-        return model.presets.filter { preset in preset.name.localizedCaseInsensitiveContains(term) &&
-            !selection.chips.contains(where: { $0.id == .preset(preset.id) })
+    private var suggestions: [InviteChip] {
+        let term = term
+        let selected = Set(selection.chips.compactMap { chip -> String? in
+            if case .person(let person) = chip { return person.id }
+            return nil
+        })
+        if Person.isAddress(term) {
+            let person = Person(name: term, email: term)
+            return selected.contains(person.id) ? [] : [.person(person)]
         }
+        let groups: [InviteChip] = includePresets && !term.isEmpty ? model.presets
+            .filter { preset in preset.name.localizedCaseInsensitiveContains(term) &&
+                !selection.chips.contains(where: { $0.id == .preset(preset.id) })
+            }.map(InviteChip.preset) : []
+        let people = matchedTerm == term ? matches.filter { !selected.contains($0.id) }.map(InviteChip.person) : []
+        return groups + people
+    }
+
+    private func suggestion(_ chip: InviteChip, selected: Bool) -> some View {
+        let name: String
+        let detail: String
+        let people: [Person]
+        let id: String
+        switch chip {
+        case .person(let person):
+            let direct = Person.isAddress(term)
+            name = direct ? "E-Mail hinzufügen" : person.name
+            detail = person.email
+            people = [person]
+            id = direct ? "\(accessibilityScope).add-email" : "\(accessibilityScope).result.\(person.id)"
+        case .preset(let preset):
+            name = preset.name
+            detail = preset.people.count == 1 ? "1 Person" : "\(preset.people.count) Personen"
+            people = preset.people
+            id = "\(accessibilityScope).result.preset.\(preset.id)"
+        }
+        return Button { add(chip) } label: {
+            HStack(spacing: 8) {
+                InviteAvatars(people: people)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.callout.weight(.medium))
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if selected { Text("↩").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) }
+            }
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(Color.accentColor.opacity(selected ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
+    private func submit() {
+        let results = suggestions
+        if !results.isEmpty { add(results[min(highlighted, results.count - 1)]) }
+    }
+
+    private func moveHighlight(_ delta: Int) -> Bool {
+        guard !suggestions.isEmpty else { return false }
+        highlighted = max(0, min(suggestions.count - 1, highlighted + delta))
+        return true
     }
 
     private func isExpanded(_ chip: InviteChip) -> Bool {
@@ -149,15 +207,24 @@ struct PeoplePicker: View {
 
 private struct PeopleSearchField: NSViewRepresentable {
     @Binding var query: String
+    @Binding var focused: Bool
+    let focusRequest: Int
     let identifier: String
-    let submit: (String) -> Void
-    let placeholder: String
+    let label: String
+    let submit: () -> Void
+    let move: (Int) -> Bool
+    let cancel: () -> Void
     let removeLast: () -> Bool
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: query)
-        field.placeholderString = placeholder
-        field.setAccessibilityLabel(placeholder)
+        let field = TokenTextField(string: query)
+        field.didFocus = { context.coordinator.field.focused = true }
+        field.placeholderAttributedString = NSAttributedString(
+            string: "Hinzufügen", attributes: [.foregroundColor: NSColor.labelColor.withAlphaComponent(0.65)]
+        )
+        field.font = .systemFont(ofSize: 13)
+        field.focusRingType = .none
+        field.setAccessibilityLabel(label)
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -170,11 +237,27 @@ private struct PeopleSearchField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
+        if context.coordinator.field.focusRequest != focusRequest {
+            DispatchQueue.main.async { [weak field] in
+                guard let field else { return }
+                field.window?.makeFirstResponder(field)
+            }
+        }
         context.coordinator.field = self
         if let editor = field.currentEditor() {
             if editor.string != query { editor.string = query }
         } else if field.stringValue != query {
             field.stringValue = query
+        }
+    }
+
+    final class TokenTextField: NSTextField {
+        var didFocus: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted { DispatchQueue.main.async { [weak self] in self?.didFocus?() } }
+            return accepted
         }
     }
 
@@ -190,12 +273,21 @@ private struct PeopleSearchField: NSViewRepresentable {
             field.query = textField.currentEditor()?.string ?? textField.stringValue
         }
 
-        // AppKit's field editor consumes Delete before SwiftUI receives the key.
+        func controlTextDidBeginEditing(_ notification: Notification) { field.focused = true }
+        func controlTextDidEndEditing(_ notification: Notification) { field.focused = false }
+
+        // AppKit's field editor consumes these commands before SwiftUI receives the keys.
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             switch command {
             case #selector(NSResponder.insertNewline(_:)):
                 guard !textView.hasMarkedText() else { return false }
-                field.submit(textView.string)
+                field.submit()
+                return true
+            case #selector(NSResponder.moveDown(_:)): return field.move(1)
+            case #selector(NSResponder.moveUp(_:)): return field.move(-1)
+            case #selector(NSResponder.cancelOperation(_:)):
+                guard !field.query.isEmpty else { return false }
+                field.cancel()
                 return true
             case #selector(NSResponder.deleteBackward(_:)):
                 return textView.string.isEmpty && field.removeLast()
@@ -284,7 +376,8 @@ private struct PillSurface: ViewModifier {
     let color: Color
 
     func body(content: Content) -> some View {
-        content.font(.callout).padding(.horizontal, 8).padding(.vertical, 4)
+        content.font(.callout).padding(.horizontal, 8).padding(.vertical, 3)
+            .frame(minHeight: 26)
             .background(color.opacity(0.13), in: Capsule())
     }
 }
