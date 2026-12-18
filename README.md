@@ -122,6 +122,12 @@ To test authentication, build with the Developer ID identity and macOS provision
 
 After the smoke test, create a meeting for the designated account only through **New meeting**. Confirm its recording flag through Graph and remove the event. Exercise directory search and preset listing in the signed-in CLI and MCP. Use the same test account as the sole attendee for any additional invitations. Reopen the app once to check silent sign-in and the shared Keychain cache.
 
+To verify keyboard editing in a disposable fixture, use the built app's
+executable with `--ui-test --ui-test-edit-shortcuts --screenshot /path/to/confirmation.png`
+on the MacBook. Add `--ui-test-presets expanded` to check the preset name and
+member search. The keyboard fixture uses AppKit events in its own window and
+exits when the checks finish. Run `Scripts/ensure-installed-app.sh` afterward.
+
 ## Sign and release
 
 - Use the personal Developer ID Application identity used for Desk Layouter and its `DeskLayouterNotary` Keychain profile, or set `NOTARY_KEYCHAIN_PROFILE`.
