@@ -113,7 +113,6 @@ struct TimeBand: View {
     let update: (InvitationTime) -> Void
     let edit: (InvitationTime.Field, String, Int) -> String
     @State private var anchor: (start: Int, duration: Int, range: Range<Int>)?
-    @State private var editing: InvitationTime.Field?
     @GestureState private var dragged: DragTarget?
     @FocusState private var bandFocused: Bool
 
@@ -154,7 +153,7 @@ struct TimeBand: View {
                 VStack(spacing: 0) {
                     let flagOffset = min(max(0, x - flagWidth / 2), proxy.size.width - flagWidth)
                     TimeFlag(time: time, highlighted: highlighted, pointer: min(max(10, x - flagOffset), flagWidth - 10),
-                             editing: $editing, edit: edit)
+                             edit: edit)
                         .frame(width: flagWidth)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .offset(x: flagOffset)
@@ -255,7 +254,6 @@ struct TimeBand: View {
             .updating($dragged) { _, state, _ in state = target }
             .onChanged { value in
                 guard scale > 0 else { return }
-                editing = nil
                 bandFocused = true
                 let limits = range
                 let latestEnd = min(1439, limits.upperBound)

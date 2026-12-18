@@ -115,7 +115,7 @@ MACOS_PROVISIONING_PROFILE="/path/to/MeetingBar.provisionprofile" \
 ./Scripts/release.sh
 ```
 
-The release script builds a universal app, signs it inside-out, submits it to Apple, staples the accepted ticket, and makes a signed Sparkle appcast and installation ZIP under `.build/releases/<version>/publish/`. It defaults to the latest GitHub Release for the appcast and the versioned release URL for the ZIP. Attach both assets to a draft release tagged `v<version>` before publishing. Retain prior versioned downloads and increment both bundle version fields for each release. Test a Sparkle update between signed builds.
+The release script builds a universal app, signs it inside-out, submits it to Apple, staples the accepted ticket, and makes a signed Sparkle appcast and installation ZIP under `.build/releases/<version>/publish/`. It defaults to the latest GitHub Release for the appcast and the versioned release URL for the ZIP. Attach both assets to a draft release tagged `v<version>` before publishing. Retain prior versioned downloads and increment both bundle version fields for each release. Test a Sparkle update between signed builds. After the update and any manual screenshots, run `Scripts/ensure-installed-app.sh` as the last step. Confirm in the release report that the installed app is running in normal mode.
 
 ## Fixture UI check
 
