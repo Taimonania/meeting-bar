@@ -91,7 +91,9 @@ public struct MeetingSentence: Sendable {
         }
         let remaining = schedule.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",")))
-        fields.title = quotedTitle ?? remaining
+        fields.title = quotedTitle ?? quotes.reduce(remaining) { title, quote in
+            title.replacingOccurrences(of: quote.key, with: quote.value)
+        }
         if quotedTitle != nil && !remaining.isEmpty {
             throw MeetingError.message("Datum oder Uhrzeit prüfen: „\(remaining)“.")
         }

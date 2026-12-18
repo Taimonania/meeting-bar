@@ -91,7 +91,7 @@ struct UITestFixture {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
-            try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.people))
+            try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.group))
             try store.savePreset(Preset(name: "Studio team", people: Array(FixtureGraph.people.prefix(2))))
             try store.savePreset(Preset(name: "Project leads", people: Array(FixtureGraph.people.suffix(2))))
         } catch {
@@ -109,6 +109,12 @@ private actor FixtureGraph {
         Person(name: "Anna Montgomery-Wellington", email: "anna@example.invalid"),
         Person(name: "Ben Christopher van der Meer", email: "ben@example.invalid"),
         Person(name: "Carla Fernández del Castillo", email: "carla@example.invalid"),
+    ]
+
+    static let group = [
+        Person(name: "Anna Bauer", email: "anna.bauer@example.invalid"),
+        Person(name: "Ben Weber", email: "ben.weber@example.invalid"),
+        Person(name: "Carla Lang", email: "carla.lang@example.invalid"),
         Person(name: "Jonas Keller", email: "jonas@example.invalid"),
         Person(name: "Lea Weiss", email: "lea@example.invalid"),
         Person(name: "Nora Schmid", email: "nora@example.invalid"),
@@ -126,7 +132,7 @@ private actor FixtureGraph {
             let filter = request.query.first { $0.name == "$filter" }?.value ?? ""
             let term = filter.components(separatedBy: ",'").dropFirst().first?
                 .components(separatedBy: "')").first?.replacingOccurrences(of: "''", with: "'") ?? ""
-            let matches = Self.people.filter { person in
+            let matches = (Self.people + Self.group).filter { person in
                 person.name.split(separator: " ").contains { $0.lowercased().hasPrefix(term.lowercased()) } ||
                     person.email.hasPrefix(term.lowercased())
             }

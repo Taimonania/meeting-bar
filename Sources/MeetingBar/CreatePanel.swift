@@ -41,6 +41,9 @@ struct CreatePanel: View {
         }
         _draft = State(initialValue: draft)
         _weekDay = State(initialValue: draft.day)
+        if model.filledFixture, let week = context.calendar.dateInterval(of: .weekOfYear, for: draft.day) {
+            _busyTimes = State(initialValue: UITestFixture.busyTimes(in: week))
+        }
         _sentence = State(initialValue: model.filledFixture ? draft.sentence(using: context) : "")
     }
 
