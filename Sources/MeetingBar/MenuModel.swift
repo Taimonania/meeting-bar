@@ -20,6 +20,7 @@ final class MenuModel {
     private let fixture: UITestFixture?
     var useOnDeviceModel: Bool { fixture == nil && OnDeviceSentence.isAvailable }
     var filledFixture: Bool { fixture?.filled == true }
+    var timeFixture: TimeFixture? { fixture?.timeFixture }
     var presetFixture: PresetFixture? { fixture?.presetFixture }
 
     init(fixture: UITestFixture? = nil, signedOut: Bool = false) {
@@ -114,7 +115,7 @@ final class MenuModel {
         try await session().service
     }
 
-    func busyTimes(in week: DateInterval) async throws -> [DateInterval] {
+    func busyTimes(in week: DateInterval) async throws -> [CalendarBusyTime] {
         try await session().service.busyTimes(in: week)
     }
 

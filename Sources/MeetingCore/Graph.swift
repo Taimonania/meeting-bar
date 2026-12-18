@@ -76,6 +76,16 @@ public struct GraphHTTP: Sendable {
     }
 }
 
+public struct CalendarBusyTime: Sendable {
+    public let interval: DateInterval
+    public let title: String
+
+    public init(interval: DateInterval, title: String) {
+        self.interval = interval
+        self.title = title
+    }
+}
+
 public struct MeetingService: Sendable {
     public typealias Transport = @Sendable (GraphRequest) async throws -> Data
     private let send: Transport
@@ -105,17 +115,17 @@ public struct MeetingService: Sendable {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    public func busyTimes(in week: DateInterval) async throws -> [DateInterval] {
+    public func busyTimes(in week: DateInterval) async throws -> [CalendarBusyTime] {
         let format = ISO8601DateFormatter()
         var request = GraphRequest(["me", "calendarView"])
         request.query = [
             .init(name: "startDateTime", value: format.string(from: week.start)),
             .init(name: "endDateTime", value: format.string(from: week.end)),
-            .init(name: "$select", value: "start,end,showAs,isCancelled"),
+            .init(name: "$select", value: "start,end,showAs,isCancelled,subject,sensitivity"),
             .init(name: "$top", value: "100"),
         ]
         request.headers = ["Prefer": "outlook.timezone=\"UTC\""]
-        var ranges: [DateInterval] = []
+        var ranges: [CalendarBusyTime] = []
         var visited = Set<URL>()
         while true {
             let page: Page<CalendarBlock> = try await decode(request)
@@ -123,7 +133,10 @@ public struct MeetingService: Sendable {
                 guard let start = block.start.date, let end = block.end.date, end > start else {
                     throw MeetingError.message("Microsoft Graph returned an invalid calendar interval.")
                 }
-                ranges.append(DateInterval(start: start, end: end))
+                let subject = block.subject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let hidden = ["private", "personal", "confidential"].contains(block.sensitivity ?? "")
+                let title = hidden ? "Privater Termin" : subject.isEmpty ? "Termin" : subject
+                ranges.append(CalendarBusyTime(interval: DateInterval(start: start, end: end), title: title))
             }
             guard let next = page.next else { return ranges }
             guard next.scheme == "https", next.host == "graph.microsoft.com",
@@ -277,6 +290,8 @@ private struct DirectoryUser: Decodable {
 }
 
 private struct CalendarBlock: Decodable {
+    let subject: String?
+    let sensitivity: String?
     let start: GraphTime
     let end: GraphTime
     let showAs: String?

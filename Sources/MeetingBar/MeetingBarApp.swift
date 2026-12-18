@@ -25,7 +25,8 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     static func main(testOptions: UITestOptions) throws {
-        let fixture = try UITestFixture(filled: testOptions.filled, presetFixture: testOptions.presetFixture)
+        let fixture = try UITestFixture(filled: testOptions.filled, presetFixture: testOptions.presetFixture,
+                                       timeFixture: testOptions.timeFixture)
         let delegate = MeetingBarApp(testOptions: testOptions, fixture: fixture)
         run(delegate)
     }
