@@ -146,6 +146,9 @@ if $ax_available; then
     verify --on meeting.week --exists
     verify --on week.day.0 --exists
     verify --on meeting.time-band --exists
+    verify --on time.edit.start --exists
+    verify --on time.edit.end --exists
+    verify --on time.edit.duration --exists
     verify --on meeting.record-automatically --exists
     set_value meeting.sentence 'UI fixture meeting morgen 13:30'
     verify --on meeting.title --value-equals 'UI fixture meeting'
@@ -209,6 +212,11 @@ else
     snapshot 06-presets-empty --ui-test-presets empty
     snapshot 07-presets-many --ui-test-presets many
     snapshot 08-presets-conflict --ui-test-presets conflict
+    snapshot 09-time-normal --ui-test-times normal
+    snapshot 10-time-dragging --ui-test-times dragging
+    snapshot 11-time-edited --ui-test-times edited
+    snapshot 12-time-overlap --ui-test-times overlap
+    snapshot 13-time-invalid --ui-test-times invalid
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
 fi
 stop_app

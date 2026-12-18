@@ -3,7 +3,7 @@ import MeetingCore
 import SwiftUI
 
 struct CreatePanel: View {
-    private enum Focus: Hashable { case sentence, week, band }
+    private enum Focus: Hashable { case sentence, week }
 
     let model: MenuModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,13 +16,15 @@ struct CreatePanel: View {
     @State private var error: String?
     @State private var fallbackFailed = false
     @State private var calendarError = false
-    @State private var busyTimes: [DateInterval] = []
+    @State private var timeError: String?
+    @State private var busyTimes: [CalendarBusyTime] = []
     @State private var weekDay: Date
     @State private var receipt: String?
 
     private var context: MeetingSentence { MeetingSentence() }
     private var calendar: Calendar { context.calendar }
     private var week: DateInterval { calendar.dateInterval(of: .weekOfYear, for: weekDay)! }
+    private var time: InvitationTime { InvitationTime(start: draft.minutes, duration: draft.duration) }
 
     init(model: MenuModel) {
         self.model = model
@@ -32,8 +34,19 @@ struct CreatePanel: View {
         if model.filledFixture {
             draft.title = "Sprint Review"
             draft.day = context.calendar.date(byAdding: .day, value: 1, to: today) ?? today
-            draft.minutes = 13 * 60 + 30
-            draft.duration = 45
+            draft.minutes = model.timeFixture == .normal ? 10 * 60 : 13 * 60 + 30
+            draft.duration = model.timeFixture == .normal ? 90 : 45
+            let time = InvitationTime(start: draft.minutes, duration: draft.duration)
+            if model.timeFixture == .edited,
+               let moved = try? time.editing(.start, text: "1030"),
+               let extended = try? moved.editing(.duration, text: "3 h 45 min") {
+                draft.minutes = extended.start
+                draft.duration = extended.duration
+            }
+            if model.timeFixture == .invalid {
+                do { _ = try time.editing(.end, text: "11:00") }
+                catch { _timeError = State(initialValue: error.localizedDescription) }
+            }
             if let preset = model.presets.first(where: { $0.name == "AGS Alle" }) {
                 draft.selection.add(.preset(preset))
                 if let jonas = preset.people.first(where: { $0.name.hasPrefix("Jonas") }) {
@@ -150,7 +163,7 @@ struct CreatePanel: View {
                 .accessibilityIdentifier("meeting.record-automatically")
             }
             WeekStrip(calendar: calendar, today: context.now, week: week, selected: draft.day,
-                      busy: busyTimes, select: chooseDay, navigate: moveWeek)
+                      busy: busyTimes.map(\.interval), select: chooseDay, navigate: moveWeek)
                 .focusable()
                 .focused($focus, equals: .week)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
@@ -162,26 +175,10 @@ struct CreatePanel: View {
                     }
                     return .handled
                 }
-            TimeBand(minutes: draft.minutes, duration: draft.duration, busy: dayBusy, update: updateTime)
-                .focusable()
-                .focused($focus, equals: .band)
-                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-                    switch press.key {
-                    case .upArrow: moveDay(-1)
-                    case .downArrow: moveDay(1)
-                    default:
-                        let change = press.key == .leftArrow ? -15 : 15
-                        let start = draft.minutes ?? 8 * 60
-                        if press.modifiers.contains(.shift) {
-                            updateTime(start, max(15, draft.duration + change))
-                        } else {
-                            updateTime(start + change, draft.duration)
-                        }
-                    }
-                    return .handled
-                }
+            TimeBand(time: time, busy: dayBusy.map(\.range), fixtureDragging: model.timeFixture == .dragging,
+                     moveDay: moveDay, update: updateTime, edit: editTime)
             HStack {
-                Text(summary).font(.callout).monospacedDigit()
+                Text(daySummary).font(.callout.weight(.medium))
                     .accessibilityIdentifier("meeting.summary")
                 if calendarError {
                     Image(systemName: "exclamationmark.calendar")
@@ -189,11 +186,21 @@ struct CreatePanel: View {
                         .accessibilityLabel("Kalenderbelegung nicht verfügbar")
                 }
                 Spacer(minLength: 0)
-                if overlaps {
-                    Label("Überschneidung", systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                        .accessibilityIdentifier("meeting.overlap")
+            }
+            ForEach(Array(conflicts.enumerated()), id: \.offset) { _, event in
+                Label {
+                    let end = event.range.upperBound == 1440 ? "24:00" : MeetingSentence.clock(event.range.upperBound)
+                    Text("Überschneidung mit \(event.title), \(MeetingSentence.clock(event.range.lowerBound))–\(end)")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.overlap")
+            }
+            if let timeError {
+                Label(timeError, systemImage: "exclamationmark.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("time.error")
             }
             Divider()
             PeoplePicker(model: model, selection: Binding(get: { draft.selection }, set: {
@@ -244,7 +251,10 @@ struct CreatePanel: View {
         if !draft.issues.isEmpty { return "Personen oder Gruppen prüfen …" }
         if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Titel fehlt …" }
         guard let minutes = draft.minutes else { return "Uhrzeit fehlt …" }
-        do { _ = try context.start(day: draft.day, minutes: minutes) }
+        do {
+            try time.checkCalendarDay(draft.day, using: context)
+            _ = try context.start(day: draft.day, minutes: minutes)
+        }
         catch { return error.localizedDescription }
         return nil
     }
@@ -285,30 +295,31 @@ struct CreatePanel: View {
         }
     }
 
-    private var summary: String {
-        let date = inviteDate(draft.day, "EE dd. MMM", calendar: calendar)
-        guard let minutes = draft.minutes else { return "\(date) · Beginn wählen oder Zeitfenster ziehen" }
-        let end = minutes + draft.duration
-        return "\(date), \(MeetingSentence.clock(minutes))–\(MeetingSentence.clock(end))\(end >= 1440 ? " +1 Tag" : "") · \(draft.duration) min"
+    private var daySummary: String {
+        let local = inviteDate(draft.day, "EEEE, d. MMM", calendar: calendar)
+        let relative = context.dayLabel(draft.day)
+        if relative == "heute" || relative == "morgen" { return "\(relative.capitalized) · \(local)" }
+        return local
     }
 
-    private var dayBusy: [Range<Int>] {
+    private var dayBusy: [(range: Range<Int>, title: String)] {
         guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: draft.day) else { return [] }
         func minute(_ date: Date) -> Int {
             let time = calendar.dateComponents([.hour, .minute], from: date)
             return (time.hour ?? 0) * 60 + (time.minute ?? 0)
         }
-        return busyTimes.compactMap {
-            guard $0.start < tomorrow, $0.end > draft.day else { return nil }
-            let start = $0.start <= draft.day ? 0 : minute($0.start)
-            let end = $0.end >= tomorrow ? 1440 : minute($0.end)
-            return start < end ? start..<end : nil
-        }
+        return busyTimes.compactMap { event in
+            let interval = event.interval
+            guard interval.start < tomorrow, interval.end > draft.day else { return nil }
+            let start = interval.start <= draft.day ? 0 : minute(interval.start)
+            let end = interval.end >= tomorrow ? 1440 : minute(interval.end)
+            return start < end ? (start..<end, event.title) : nil
+        }.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
-    private var overlaps: Bool {
-        guard let minutes = draft.minutes else { return false }
-        return dayBusy.contains { $0.overlaps(minutes..<(minutes + draft.duration)) }
+    private var conflicts: [(range: Range<Int>, title: String)] {
+        guard let start = time.start, let end = time.end else { return [] }
+        return dayBusy.filter { $0.range.overlaps(start..<end) }
     }
 
     private func rewrite() {
@@ -316,11 +327,17 @@ struct CreatePanel: View {
         parsing = false
         error = nil
         fallbackFailed = false
+        timeError = nil
         sentence = draft.sentence(using: context)
     }
 
     private func chooseDay(_ day: Date) {
         guard day >= calendar.startOfDay(for: context.now) else { return }
+        do { try time.checkCalendarDay(day, using: context) }
+        catch {
+            timeError = error.localizedDescription
+            return
+        }
         draft.day = day
         weekDay = day
         rewrite()
@@ -340,16 +357,26 @@ struct CreatePanel: View {
         chooseDay(max(today, candidate))
     }
 
-    private func updateTime(_ minutes: Int, _ duration: Int) {
-        draft.minutes = min(1439, max(0, minutes))
-        draft.duration = min(1440, max(1, duration))
-        rewrite()
+    private func updateTime(_ candidate: InvitationTime) {
+        do {
+            try candidate.checkCalendarDay(draft.day, using: context)
+            draft.minutes = candidate.start
+            draft.duration = candidate.duration
+            rewrite()
+        } catch { timeError = error.localizedDescription }
+    }
+
+    private func editTime(_ field: InvitationTime.Field, _ text: String, _ step: Int) -> String {
+        do { updateTime(try time.editing(field, text: text, step: step)) }
+        catch { timeError = error.localizedDescription }
+        return time.display(field)
     }
 
     private func interpret() async {
         guard let input else { return }
         if input.isEmpty {
             draft = .init(day: calendar.startOfDay(for: context.now))
+            timeError = nil
             weekDay = draft.day
             parsing = false
             return
@@ -379,7 +406,9 @@ struct CreatePanel: View {
             }
             try Task.checkCancellation()
             guard self.input == input else { return }
+            try InvitationTime(start: resolved.minutes, duration: resolved.duration).checkCalendarDay(resolved.day, using: context)
             draft = resolved
+            timeError = nil
             weekDay = resolved.day
             error = nil
             parsing = false
@@ -410,7 +439,7 @@ struct CreatePanel: View {
               let start = try? context.start(day: draft.day, minutes: minutes) else { return }
         let outgoing = MeetingDraft(title: draft.title, start: start, duration: draft.duration,
                                     people: draft.selection.people, recordingMode: draft.recording == false ? .off : .videoAndTranscript)
-        let summary = summary
+        let summary = "\(daySummary), \(time.display(.start))–\(time.display(.end)) · \(time.display(.duration))"
         Task {
             await model.create(outgoing)
             if model.created != nil || model.pending != nil {

@@ -1,0 +1,75 @@
+import Foundation
+import MeetingCore
+
+func invitationTimeChecks() throws -> Int {
+    let clocks = [("1030", 630), ("10:30", 630), ("930", 570), ("9", 540), ("00:00", 0), ("23:59", 1439)]
+    let durations = [("45", 45), ("45 min", 45), ("1h", 60), ("1:30", 90), ("1 h 30 min", 90),
+                     ("1,5 h", 90), ("3 h 45 min", 225), ("23:59", 1439)]
+    for (input, expected) in clocks {
+        try expectTime(try InvitationTime.parseClock(input) == expected, input)
+    }
+    for (input, expected) in durations {
+        try expectTime(try InvitationTime.parseDuration(input) == expected, input)
+    }
+
+    let invalidClocks = ["", "9:5", "24:00", "12:60", "2430", "Freitag", "10:00 Uhr"]
+    let invalidDurations = ["", "0", "-5", "1:60", "1 h 60 min", "24h", "1,23 h", "viele", "99999999999"]
+    for input in invalidClocks { try rejectsTime(input) { try InvitationTime.parseClock(input) } }
+    for input in invalidDurations { try rejectsTime(input) { try InvitationTime.parseDuration(input) } }
+
+    let initial = InvitationTime(start: 600, duration: 45)
+    let moved = try initial.editing(.start, text: "1030")
+    try expectTime(moved.start == 630 && moved.duration == 45 && moved.end == 675, "Move keeps duration")
+    let ended = try moved.editing(.end, text: "12:00")
+    try expectTime(ended.start == 630 && ended.duration == 90 && ended.end == 720, "End adjusts duration")
+    let prolonged = try ended.editing(.duration, text: "3 h 45 min")
+    try expectTime(prolonged.end == 855 && prolonged.display(.duration) == "3 h 45 min", "Duration adjusts end")
+    try expectTime(try prolonged.editing(.start, text: "10:30", step: 15).end == 870, "Increase start 15 minutes")
+    try expectTime(try prolonged.editing(.end, text: prolonged.display(.end), step: -15).duration == 210,
+                   "Decrease end 15 minutes")
+    try expectTime(try prolonged.editing(.duration, text: prolonged.display(.duration), step: 15).end == 870,
+                   "Increase duration 15 minutes")
+    try rejectsTime("End before start") { try moved.editing(.end, text: "09:00") }
+    try rejectsTime("End at start") { try moved.editing(.end, text: "10:30") }
+    try rejectsTime("Move crosses midnight") { try moved.editing(.start, text: "23:45") }
+    try rejectsTime("Duration ends at midnight") { try moved.editing(.duration, text: "13:30") }
+    let empty = InvitationTime(start: nil, duration: 30)
+    try rejectsTime("End needs a start") { try empty.editing(.end, text: "11:00") }
+    try expectTime(try empty.editing(.duration, text: "1h").start == nil, "Duration before start")
+    try expectTime(try empty.editing(.start, text: "0630").end == 420, "Start outside default band")
+    let zone = try TimeZone(identifier: "Europe/Berlin").unwrapTime()
+    let context = MeetingSentence(now: Date(timeIntervalSince1970: 0), timeZone: zone)
+    var fields = SentenceFields()
+    fields.date = "2027-03-28"
+    let dst = try context.day(from: fields)
+    let draft = SentenceResolution(title: "Review", day: dst, minutes: prolonged.start, duration: prolonged.duration)
+    let roundTrip = try context.fallback(draft.sentence(using: context))
+    try expectTime(try context.minutes(from: roundTrip) == prolonged.start && roundTrip.duration == prolonged.duration,
+                   "Canonical sentence keeps the edited time and duration")
+    try rejectsTime("Time change between start and end") {
+        try InvitationTime(start: 90, duration: 120).checkCalendarDay(dst, using: context)
+    }
+    return clocks.count + durations.count + invalidClocks.count + invalidDurations.count + 15
+}
+
+private struct InvitationTimeFailure: LocalizedError {
+    let example: String
+    var errorDescription: String? { "Invitation time case failed: \(example)" }
+}
+
+private func expectTime(_ condition: Bool, _ example: String) throws {
+    guard condition else { throw InvitationTimeFailure(example: example) }
+}
+
+private func rejectsTime(_ example: String, _ check: () throws -> Any) throws {
+    do { _ = try check() }
+    catch is MeetingError { return }
+    throw InvitationTimeFailure(example: example)
+}
+
+private extension Optional {
+    func unwrapTime() throws -> Wrapped {
+        guard let self else { throw InvitationTimeFailure(example: "Berlin time zone") }
+        return self
+    }
+}

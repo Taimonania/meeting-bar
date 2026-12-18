@@ -14,7 +14,10 @@ enum PresetFixture: String {
     }
 }
 
+enum TimeFixture: String { case normal, dragging, edited, overlap, invalid }
+
 struct UITestOptions {
+    var timeFixture: TimeFixture?
     var presetFixture: PresetFixture?
     var filled = false
     var signedOut = false
@@ -26,6 +29,13 @@ struct UITestOptions {
         var arguments = arguments
         while let option = arguments.popFirst() {
             switch option {
+            case "--ui-test-times":
+                guard let value = arguments.popFirst(), let fixture = TimeFixture(rawValue: value) else {
+                    throw MeetingError.message("Choose normal, dragging, edited, overlap, or invalid for --ui-test-times.")
+                }
+                timeFixture = fixture
+                filled = true
+                showPresets = false
             case "--ui-test-filled":
                 filled = true
             case "--ui-test-signed-out":
@@ -91,23 +101,25 @@ struct UITestFixture {
     let session: Session
     let filled: Bool
     let presetFixture: PresetFixture?
+    let timeFixture: TimeFixture?
 
-    static func busyTimes(in week: DateInterval) -> [DateInterval] {
+    static func busyTimes(in week: DateInterval) -> [CalendarBusyTime] {
         let calendar = MeetingSentence().calendar
-        return (0..<7).flatMap { day -> [DateInterval] in
-            guard day < 6,
-                  let date = calendar.date(byAdding: .day, value: day, to: week.start) else { return [] }
-            return [9 * 60, 12 * 60, 14 * 60].compactMap { minutes in
+        return (0..<7).flatMap { day -> [CalendarBusyTime] in
+            guard let date = calendar.date(byAdding: .day, value: day, to: week.start) else { return [] }
+            let blocks = [(9 * 60, 30, "Daily"), (12 * 60, 30, "Standortplanung"), (14 * 60, 90, "Kunde Weekly")]
+            return blocks.compactMap { minutes, duration, title in
                 guard let start = calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: date)
                 else { return nil }
-                return DateInterval(start: start, duration: 30 * 60)
+                return CalendarBusyTime(interval: DateInterval(start: start, duration: Double(duration * 60)), title: title)
             }
         }
     }
 
-    init(filled: Bool, presetFixture: PresetFixture?) throws {
+    init(filled: Bool, presetFixture: PresetFixture?, timeFixture: TimeFixture?) throws {
         self.filled = filled
         self.presetFixture = presetFixture
+        self.timeFixture = timeFixture
         directory = FileManager.default.temporaryDirectory.appending(path: "meeting-bar-ui-\(UUID())")
         let store = LocalStore(account: "ui-fixture", base: directory)
         do {
@@ -178,9 +190,10 @@ private actor FixtureGraph {
                   let end = request.query.dropFirst().first?.value.flatMap({ format.date(from: $0) }) else {
                 throw MeetingError.message("Missing fixture calendar range.")
             }
-            let events = UITestFixture.busyTimes(in: DateInterval(start: start, end: end)).map { interval in
-                ["start": ["dateTime": format.string(from: interval.start), "timeZone": "UTC"],
-                 "end": ["dateTime": format.string(from: interval.end), "timeZone": "UTC"]]
+            let events = UITestFixture.busyTimes(in: DateInterval(start: start, end: end)).map { event -> [String: Any] in
+                ["start": ["dateTime": format.string(from: event.interval.start), "timeZone": "UTC"],
+                 "end": ["dateTime": format.string(from: event.interval.end), "timeZone": "UTC"],
+                 "subject": event.title]
             }
             return try JSONSerialization.data(withJSONObject: ["value": events])
         case ("POST", ["me", "events"]):

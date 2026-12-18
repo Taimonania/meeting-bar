@@ -158,6 +158,12 @@ public struct MeetingSentence: Sendable {
     }
 
     public func start(day: Date, minutes: Int) throws -> Date {
+        let date = try localTime(day: day, minutes: minutes)
+        guard date > now else { throw MeetingError.message("Beginn liegt in der Vergangenheit.") }
+        return date
+    }
+
+    func localTime(day: Date, minutes: Int) throws -> Date {
         let parts = DateComponents(hour: minutes / 60, minute: minutes % 60, second: 0)
         guard (0..<1440).contains(minutes),
               let date = calendar.nextDate(after: calendar.startOfDay(for: day).addingTimeInterval(-1),
@@ -165,7 +171,6 @@ public struct MeetingSentence: Sendable {
               calendar.isDate(day, inSameDayAs: date) else {
             throw MeetingError.message("Diese lokale Uhrzeit gibt es an diesem Tag nicht.")
         }
-        guard date > now else { throw MeetingError.message("Beginn liegt in der Vergangenheit.") }
         return date
     }
 

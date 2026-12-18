@@ -300,7 +300,8 @@ struct MeetingCoreChecks {
         try await mapsRecordingModesAndChecksGraphReadBack()
         try await calendarViewReadsBusyBlocksAcrossPages()
         let count = try await sentenceChecks()
-        print("13 Meeting Core checks and \(count) sentence cases passed.")
+        let timeCount = try invitationTimeChecks()
+        print("13 Meeting Core checks, \(count) sentence cases, and \(timeCount) invitation time cases passed.")
     }
 }
 
@@ -327,15 +328,17 @@ private func expectMeetingError(_ work: () throws -> Any, line: Int = #line) thr
 
 private func calendarViewReadsBusyBlocksAcrossPages() async throws {
     let fake = FakeGraph([
-        #"{"value":[{"start":{"dateTime":"2026-12-18T10:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T10:30:00","timeZone":"UTC"},"showAs":"busy"},{"start":{"dateTime":"2026-12-18T11:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T11:30:00","timeZone":"UTC"},"showAs":"free"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?%24skiptoken=abc%2Bdef"}"#,
-        #"{"value":[{"start":{"dateTime":"2026-12-18T12:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T12:30:00","timeZone":"UTC"},"isCancelled":true}]}"#,
+        #"{"value":[{"start":{"dateTime":"2026-12-18T10:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T10:30:00","timeZone":"UTC"},"showAs":"busy","subject":"Kunde Weekly"},{"start":{"dateTime":"2026-12-18T11:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T11:30:00","timeZone":"UTC"},"showAs":"free"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?%24skiptoken=abc%2Bdef"}"#,
+        #"{"value":[{"start":{"dateTime":"2026-12-18T12:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T12:30:00","timeZone":"UTC"},"isCancelled":true},{"start":{"dateTime":"2026-12-18T13:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T13:30:00","timeZone":"UTC"},"subject":"Private subject","sensitivity":"private"}]}"#,
     ])
     let service = MeetingService(send: { try await fake.send($0) })
     let start = try required(ISO8601DateFormatter().date(from: "2026-12-14T00:00:00Z"))
     let intervals = try await service.busyTimes(in: DateInterval(start: start, duration: 7 * 86400))
-    try expect(intervals.count == 1 && intervals.first?.duration == 1800)
+    try expect(intervals.map(\.title) == ["Kunde Weekly", "Privater Termin"])
+    try expect(intervals.allSatisfy { $0.interval.duration == 1800 })
     let requests = await fake.requests
     try expect(requests.map(\.path) == [["me", "calendarView"], ["me", "calendarView"]])
     try expect(requests[0].query.first?.value == "2026-12-14T00:00:00Z")
+    try expect(requests[0].query.first(where: { $0.name == "$select" })?.value?.contains("subject,sensitivity") == true)
     try expect(requests[1].query.first?.value == "abc+def")
 }
