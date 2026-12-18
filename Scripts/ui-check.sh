@@ -3,14 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-    echo 'Usage: Scripts/ui-check.sh [--require-ax] [--pr NUMBER]'
+    echo 'Usage: Scripts/ui-check.sh [--require-ax] [--keyboard] [--pr NUMBER]'
 }
 
 require_ax=false
+verify_keyboard=false
 pr=
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --require-ax) require_ax=true; shift ;;
+        --keyboard) verify_keyboard=true; shift ;;
         --pr)
             if [[ ! ${2:-} =~ ^[1-9][0-9]*$ ]]; then usage >&2; exit 2; fi
             pr=$2
@@ -224,8 +226,10 @@ else
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
 fi
 stop_app
-snapshot 14-edit-shortcuts-and-confirmation --ui-test-edit-shortcuts
-snapshot 15-presets-edit-shortcuts --ui-test-edit-shortcuts --ui-test-presets expanded
+if $verify_keyboard; then
+    snapshot 14-edit-shortcuts-and-confirmation --ui-test-edit-shortcuts
+    snapshot 15-presets-edit-shortcuts --ui-test-edit-shortcuts --ui-test-presets expanded
+fi
 echo "$result" | tee "$output/result.txt"
 
 if ! $ax_available && $require_ax; then exit 1; fi
