@@ -9,14 +9,14 @@ MeetingCreator is a macOS 14+ menu bar app for scheduling Microsoft Teams meetin
 1. Download `MeetingCreator-<version>.zip` from the [latest release](https://github.com/Taimonania/meeting-creator/releases/latest). Unzip it, drag **MeetingCreator.app** to **Applications**, and open it.
 2. Click the Lämpchen icon in the menu bar and sign in with a Microsoft 365 work or school account.
 3. Type `Sprint Review morgen 13:30 mit Team Alle ohne Jonas, 45 min`. Create **Team Alle** under **Vorlagen** first, or type the names of people in your directory.
-4. Check the invitation card. Click the time flag to edit the start, end, or duration, and click the recording stamp to change automatic recording. Send with the button or **⌘↩**.
+4. Check the invitation card. Click the time flag to edit the start, end, or duration. To see earlier or later hours, swipe across the time band or use its arrows. Click the recording stamp to change automatic recording and send with the button or **⌘↩**.
 
 ## Sentence recognition
 
 Open your avatar → **Einstellungen** → **Erkennung**. **Automatisch** uses the first enabled, available provider in this order.
 
-1. **Apple Intelligence** runs locally on supported Macs with macOS 26+. Set macOS and Siri to the same supported language. [Apple Intelligence requirements](https://support.apple.com/en-us/121115)
-2. **Claude Code** requires opt-in and a signed-in Claude subscription.
+1. **Claude Code** requires opt-in and a signed-in Claude subscription. On an error or timeout, automatic mode tries the next available provider.
+2. **Apple Intelligence** runs locally on supported Macs with macOS 26+. Set macOS and Siri to the same supported language. [Apple Intelligence requirements](https://support.apple.com/en-us/121115)
 3. **Anthropic API** requires opt-in and an API key stored in Keychain. Requests are billed to that key.
 4. **Einfache Erkennung** handles common German phrases locally.
 

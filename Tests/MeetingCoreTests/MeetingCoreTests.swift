@@ -19,9 +19,9 @@ private func resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates() throws {
     let a = Person(name: "Alice", email: "Alice@example.org")
     let b = Person(name: "Bob", email: "bob@example.org")
     let alias = Person(name: "Alice Alias", email: "alice@example.org")
-    let presets = [try Preset(name: "AGS Team", people: [a]),
+    let presets = [try Preset(name: "Team Nord", people: [a]),
                    try Preset(name: "All", people: [alias, b])]
-    try expect(try Preset.resolve(["ags team", "ALL"], in: presets) == [a, b])
+    try expect(try Preset.resolve(["team nord", "ALL"], in: presets) == [a, b])
     try expectMeetingError { try Preset.resolve(["missing"], in: presets) }
 }
 
@@ -96,12 +96,12 @@ private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
 
 private func searchesNamePartsWithExactFiltersAndPagination() async throws {
     let fake = FakeGraph([
-        #"{"value":[{"displayName":"Rebar Hassan","mail":"rebar@example.invalid"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?$skiptoken=next"}"#,
+        #"{"value":[{"displayName":"Mira Stein","mail":"mira@example.invalid"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?$skiptoken=next"}"#,
         #"{"value":[{"displayName":"A. O'Neil","mail":"oneil@example.invalid"}]}"#,
     ])
     let service = MeetingService(send: { try await fake.send($0) })
-    let matches = try await service.searchNameParts(["Rebar", "O'Neil"])
-    try expect(matches.map(\.id) == ["rebar@example.invalid", "oneil@example.invalid"])
+    let matches = try await service.searchNameParts(["Mira", "O'Neil"])
+    try expect(matches.map(\.id) == ["mira@example.invalid", "oneil@example.invalid"])
     let requests = await fake.requests
     try expect(requests[0].query.first { $0.name == "$filter" }?.value?.contains("surname eq 'O''Neil'") == true)
     try expect(requests[1].query == [.init(name: "$skiptoken", value: "next")])
@@ -354,7 +354,8 @@ struct MeetingCoreChecks {
         let providerCount = try await providerChecks()
         let suggestionCount = try inviteSuggestionChecks()
         let timeCount = try invitationTimeChecks()
-        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, and \(timeCount) invitation time cases passed.")
+        let viewportCount = try timeBandViewportChecks()
+        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, \(timeCount) invitation time cases, and \(viewportCount) time band viewport cases passed.")
     }
 }
 

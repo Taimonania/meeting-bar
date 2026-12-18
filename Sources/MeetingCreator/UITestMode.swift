@@ -7,7 +7,7 @@ enum PresetFixture: String {
     var openPreset: String? {
         switch self {
         case .empty: nil
-        case .expanded: "AGS Alle"
+        case .expanded: "Team Alle"
         case .many: "Alle Standorte"
         case .conflict: "Studio team"
         }
@@ -369,7 +369,7 @@ struct UITestFixture {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
             if presetFixture != .empty {
-                try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.group))
+                try store.savePreset(Preset(name: "Team Alle", people: FixtureGraph.group))
                 try store.savePreset(Preset(name: "Studio team", people: Array(FixtureGraph.people.prefix(2))))
                 try store.savePreset(Preset(name: "Project leads", people: Array(FixtureGraph.people.suffix(2))))
             }

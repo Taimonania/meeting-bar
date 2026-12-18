@@ -29,6 +29,15 @@ final class MenuModel {
             if fixture == nil { UserDefaults.standard.set(recordNewMeetings, forKey: Self.recordingDefaultKey) }
         }
     }
+    private static let timeBandStartKey = "TimeBandStart"
+    private static let timeBandHoursKey = "TimeBandHours"
+    var timeBandViewport = TimeBandViewport.standard {
+        didSet {
+            guard fixture == nil else { return }
+            UserDefaults.standard.set(timeBandViewport.start, forKey: Self.timeBandStartKey)
+            UserDefaults.standard.set(timeBandViewport.hours, forKey: Self.timeBandHoursKey)
+        }
+    }
     var isFixture: Bool { fixture != nil }
     var recognitionOptions = RecognitionOptions() {
         didSet {
@@ -57,7 +66,10 @@ final class MenuModel {
     }
 
     func recognition(preferred: SentenceProvider? = nil) -> SentenceRecognition {
-        if fixture != nil { return SentenceRecognition(preferred: .fallback, claude: nil, apiKey: nil) }
+        if fixture != nil {
+            return SentenceRecognition(preferred: preferred ?? recognitionOptions.preferred, claude: nil, apiKey: nil,
+                                       appleAvailable: false)
+        }
         return recognitionOptions.recognition(claude: claudeReady ? claudeExecutable : nil,
                                               apiKey: anthropicKey, preferred: preferred)
     }
@@ -112,13 +124,16 @@ final class MenuModel {
             restoring = false
             if !signedOut {
                 username = fixture.session.username
-                displayName = "MeetingCreator Fixture"
+                displayName = "Alex Beispiel"
                 do { presets = try fixture.session.store.presets() }
                 catch { notice = error.localizedDescription }
             }
             return
         }
         recordNewMeetings = UserDefaults.standard.object(forKey: Self.recordingDefaultKey) as? Bool ?? true
+        let defaults = UserDefaults.standard
+        timeBandViewport = TimeBandViewport(start: defaults.object(forKey: Self.timeBandStartKey) as? Int ?? TimeBandViewport.standard.start,
+                                            hours: defaults.object(forKey: Self.timeBandHoursKey) as? Int ?? TimeBandViewport.standard.hours)
         recognitionOptions = RecognitionPreferences.options
         try? refreshAnthropicKey()
         discoverInBackground()
@@ -163,7 +178,7 @@ final class MenuModel {
             if let fixture {
                 resetAccountState()
                 username = fixture.session.username
-                displayName = "MeetingCreator Fixture"
+                displayName = "Alex Beispiel"
                 await loadPresets()
                 return
             }

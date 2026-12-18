@@ -57,7 +57,7 @@ struct CreatePanel: View {
                 do { _ = try time.editing(.end, text: "11:00") }
                 catch { _timeError = State(initialValue: error.localizedDescription) }
             }
-            if let preset = model.presets.first(where: { $0.name == "AGS Alle" }) {
+            if let preset = model.presets.first(where: { $0.name == "Team Alle" }) {
                 draft.selection.add(.preset(preset))
                 if let jonas = preset.people.first(where: { $0.name.hasPrefix("Jonas") }) {
                     draft.selection.setExcluded(jonas, true)
@@ -98,7 +98,7 @@ struct CreatePanel: View {
             HStack(spacing: 8) {
                 Image(systemName: "text.cursor").foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
-                TextField("Sprint Review morgen 13:30 mit AGS Alle …", text: Binding(
+                TextField("Sprint Review morgen 13:30 mit Team Alle …", text: Binding(
                     get: { sentence },
                     set: {
                         guard sentence != $0 else { return }
@@ -137,14 +137,14 @@ struct CreatePanel: View {
                     }
                     return .handled
                 }
-            TimeBand(time: time, busy: dayBusy.map(\.range), fixtureDragging: model.timeFixture == .dragging,
+            TimeBand(time: time, initialViewport: model.timeBandViewport, busy: dayBusy.map(\.range), fixtureDragging: model.timeFixture == .dragging,
                      moveDay: moveDay, update: updateTime, edit: editTime)
             Divider()
             PeoplePicker(model: model, selection: Binding(get: { draft.selection }, set: {
                 draft.selection = $0
                 rewrite()
             }), accessibilityScope: "attendees", includePresets: true,
-                          initiallyExpanded: model.filledFixture ? ["ags alle"] : [])
+                          initiallyExpanded: model.filledFixture ? ["team alle"] : [])
             if !suggestedPeople.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Vorgeschlagene Personen").font(.caption).foregroundStyle(.secondary)
@@ -570,7 +570,7 @@ struct CreatePanel: View {
             await model.waitForRecognition()
             try Task.checkCancellation()
             let recognition = model.recognition()
-            let fields = try await recognition.extract(input, context: context, presets: presets)
+            let (fields, provider) = try await recognition.extract(input, context: context, presets: presets)
             try Task.checkCancellation()
             let previouslySelected = draft.selection.people
             let session = try await model.sentenceSession()
@@ -587,7 +587,7 @@ struct CreatePanel: View {
             try Task.checkCancellation()
             guard self.request?.id == request.id else { return }
             try InvitationTime(start: resolved.minutes, duration: resolved.duration).checkCalendarDay(resolved.day, using: context)
-            showFallbackHint = recognition.provider == .fallback && fields.date == nil && fields.time == nil &&
+            showFallbackHint = provider == .fallback && fields.date == nil && fields.time == nil &&
                 fields.duration == nil && fields.attendees.isEmpty && fields.presets.isEmpty &&
                 fields.exclusions.isEmpty && fields.recording == nil
             resolved.recording = resolved.recording ?? model.recordNewMeetings

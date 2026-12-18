@@ -121,16 +121,26 @@ struct RecognitionSettings: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("recognition.provider")
 
-            providerCard(.apple, enabled: $model.recognitionOptions.appleEnabled, id: "recognition.apple.enabled") {
-                Text("Apple Intelligence braucht dieselbe unterstützte Sprache für macOS und Siri.")
-                    .accessibilityIdentifier("recognition.apple.language-hint")
+            if model.recognitionOptions.preferred == nil {
+                Text("Claude Code → Apple Intelligence → Anthropic API → Einfache Erkennung")
+                    .font(.system(size: 11, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("recognition.automatic-order")
+                Text("Automatisch nutzt verfügbare, erlaubte Anbieter. Bei einem Claude-Code-Fehler oder Timeout übernimmt der nächste verfügbare Anbieter.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("recognition.automatic-fallback")
             }
             providerCard(.claudeCode, enabled: $model.recognitionOptions.claudeEnabled, id: "recognition.claude.enabled") {
                 if model.recognitionOptions.claudeEnabled {
                     claudeSettings
                 } else {
-                    Text("Nutzt dein Claude-Abo über das lokale Claude Code.")
+                    Text("Nach Aktivierung nutzt die App dein Claude-Abo über das lokale Claude Code.")
                 }
+            }
+            providerCard(.apple, enabled: $model.recognitionOptions.appleEnabled, id: "recognition.apple.enabled") {
+                Text("Apple Intelligence braucht dieselbe unterstützte Sprache für macOS und Siri.")
+                    .accessibilityIdentifier("recognition.apple.language-hint")
             }
             providerCard(.anthropic, enabled: $model.recognitionOptions.apiEnabled, id: "recognition.api.enabled") {
                 if model.recognitionOptions.apiEnabled {
@@ -161,12 +171,13 @@ struct RecognitionSettings: View {
     private func providerCard<Details: View>(_ provider: SentenceProvider, enabled: Binding<Bool>? = nil,
                                              id: String = "", @ViewBuilder details: () -> Details) -> some View {
         let active = model.recognition().provider == provider
+        let activeLabel = model.recognitionOptions.preferred == nil ? "Erste Wahl" : "Aktiv"
         let available = model.recognition(preferred: provider).provider == provider
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
                 Text(provider.label).font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 0)
-                Text(active ? "Aktiv" : available ? "Bereit" : enabled?.wrappedValue == false ? "Aus" : "Nicht verfügbar")
+                Text(active ? activeLabel : available ? "Bereit" : enabled?.wrappedValue == false ? "Aus" : "Nicht verfügbar")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(active ? Color.accentColor : .secondary)
                     .padding(.horizontal, 6).padding(.vertical, 3)
@@ -266,7 +277,7 @@ struct RecognitionSettings: View {
                 defer { runningTest = nil }
                 do {
                     let context = MeetingSentence()
-                    let fields = try await recognition.extract("Projekt-Check morgen um 13 Uhr für 20 min",
+                    let (fields, _) = try await recognition.extract("Projekt-Check morgen um 13 Uhr für 20 min",
                                                                context: context, presets: [])
                     guard !fields.title.isEmpty, fields.date == context.dayText(try context.resolveDay("morgen")),
                           try context.minutes(from: fields) == 780, fields.duration == 20 else {

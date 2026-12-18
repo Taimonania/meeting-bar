@@ -102,3 +102,36 @@ public struct InvitationTime: Equatable, Sendable {
         return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
     }
 }
+
+public struct TimeBandViewport: Equatable, Sendable {
+    public static let hoursRange = 8...12
+    public static let standard = Self(start: 480, hours: 12)
+    public let start: Int
+    public let hours: Int
+    public var range: Range<Int> { start..<(start + hours * 60) }
+
+    public init(start: Int, hours: Int) {
+        let length = min(max(hours, Self.hoursRange.lowerBound), Self.hoursRange.upperBound)
+        self.hours = length
+        self.start = min(max(0, start), (24 - length) * 60)
+    }
+
+    public func shifted(by minutes: Int) -> Self {
+        Self(start: start + min(max(minutes, -1440), 1440), hours: hours)
+    }
+
+    public func revealing(_ time: InvitationTime) -> Self {
+        guard let beginning = time.start, let end = time.end else { return self }
+        if time.duration > range.count {
+            // Long meetings use the same scale. Start at the leading edge and let the user pan to the end.
+            return Self(start: beginning - 30, hours: hours)
+        }
+        if beginning < start {
+            return Self(start: max(beginning - 30, end - range.count), hours: hours)
+        }
+        if end > range.upperBound {
+            return Self(start: min(beginning, end - range.count + 30), hours: hours)
+        }
+        return self
+    }
+}

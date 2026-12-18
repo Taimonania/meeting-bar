@@ -66,14 +66,15 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
         let panel = MenuPanel(model: model, updater: updater, options: testOptions)
             .frame(width: MenuPanel.width)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
-                self?.popover.contentSize = size
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] height in
+                self?.popover.contentSize = NSSize(width: MenuPanel.width, height: height.rounded(.up))
             }
+            .frame(maxWidth: .infinity, alignment: .center)
         let host = NSHostingController(rootView: panel)
         let size = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
-        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts || options.verifyBackNavigation {
+        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs {
             let frame = NSRect(origin: .zero, size: size)
-            let keyboardFixture = options.verifyEditShortcuts || options.verifyBackNavigation
+            let keyboardFixture = options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs
             let style: NSWindow.StyleMask = keyboardFixture ? [.titled, .nonactivatingPanel] : .borderless
             let backingWindow = FixtureWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
             backingWindow.contentViewController = host
@@ -98,6 +99,10 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
                     }
                     if options.verifyBackNavigation {
                         try await UITestOptions.verifyBackNavigation(in: backingWindow, model: model)
+                    }
+                    if options.verifyTimeTabs {
+                        try await Task.sleep(for: .milliseconds(150))
+                        try await UITestOptions.verifyTimeTabs(in: backingWindow, view: host.view)
                     }
                     if let file = options.screenshot {
                         let measured = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
@@ -202,23 +207,7 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
     }
 
     func popoverDidShow(_ notification: Notification) {
-        if testOptions?.verifyTimeTabs == true, let view = popover.contentViewController?.view,
-           let window = view.window {
-            Task {
-                do {
-                    try await Task.sleep(for: .milliseconds(100))
-                    try await UITestOptions.verifyTimeTabs(in: window, view: view)
-                    capturePopover()
-                    NSApp.terminate(nil)
-                } catch {
-                    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
-                    if let fixture { try? FileManager.default.removeItem(at: fixture.directory) }
-                    exit(EXIT_FAILURE)
-                }
-            }
-        } else {
-            capturePopover()
-        }
+        capturePopover()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -277,13 +266,16 @@ private struct MenuPanel: View {
     var body: some View {
         let room = max(1, model.popoverMaxHeight - (page == .settings ? footerHeight : 0))
         VStack(spacing: 0) {
-            ScrollView {
+            ScrollView(.vertical) {
                 content
-                    .frame(width: Self.width)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0.rounded(.up) }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(room, contentHeight ?? room))
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .scrollDisabled(contentHeight.map { $0 <= room } ?? true)
+            .frame(width: Self.width, height: min(room, contentHeight ?? room))
+            .clipped()
             if page == .settings {
                 quitFooter
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
