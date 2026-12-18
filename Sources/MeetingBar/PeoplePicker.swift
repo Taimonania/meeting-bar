@@ -387,7 +387,7 @@ private struct PillSurface: ViewModifier {
     }
 }
 
-private struct ChipFlow: Layout {
+struct ChipFlow: Layout {
     private let spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -1,3 +1,5 @@
+import Foundation
+
 #if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
 import FoundationModels
 #endif
@@ -24,10 +26,17 @@ public enum OnDeviceSentence {
     public static func extract(_ input: String, context: MeetingSentence, presets: [Preset]) async throws -> SentenceFields {
 #if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
         if #available(macOS 26, *), SystemLanguageModel.default.isAvailable {
-            return try await context.extract(input, presets: presets) { prompt in
+            let mentionedPresets = presets.filter { input.localizedCaseInsensitiveContains($0.name) }
+            return try await context.extract(input, presets: mentionedPresets) { prompt in
                 let session = LanguageModelSession(instructions: "Extract structured calendar details from a German meeting sentence. Never invent details.")
-                let response = try await session.respond(to: prompt, generating: GeneratedSentence.self)
-                return response.content.fields
+                let calendar = context.dateGuide
+                let response = try await session.respond(to: "Local date reference: \(calendar)\n" + prompt,
+                                                         generating: GeneratedSentence.self)
+                var fields = response.content.fields
+                fields.attendees.removeAll { attendee in
+                    fields.presets.contains { $0.caseInsensitiveCompare(attendee) == .orderedSame }
+                }
+                return try context.applyingEnd(response.content.end, to: fields)
             }
         }
 #endif
@@ -38,23 +47,29 @@ public enum OnDeviceSentence {
 #if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
 @available(macOS 26, *)
 @Generable
+private enum RecordingPreference { case unspecified, on, off }
+
+@available(macOS 26, *)
+@Generable
 private struct GeneratedSentence {
-    @Guide(description: "Meeting title alone, or empty when missing")
+    @Guide(description: "Concise title using the original words, including the activity verb when present. Remove schedule details.")
     var title: String
     @Guide(description: "Explicit date resolved to local YYYY-MM-DD, nil if absent")
     var date: String?
     @Guide(description: "Explicit start time in 24-hour HH:mm, nil if absent")
     var time: String?
-    @Guide(description: "Explicit duration converted to whole minutes, nil if absent")
+    @Guide(description: "Explicit end time in 24-hour HH:mm when there is a start–end range. Leave nil for a start and a duration.")
+    var end: String?
+    @Guide(description: "Explicit duration such as 20 min or 1,5 h converted to whole minutes, nil if absent")
     var duration: Int?
-    @Guide(description: "Verbatim invited names or email addresses")
+    @Guide(description: "Only the invited name or email exactly as written, for example Nora in Mit Nora sprechen. No surname expansion, adjacent words, or preset names.")
     var attendees: [String]
     @Guide(description: "Verbatim invited names of known presets")
     var presets: [String]
     @Guide(description: "Verbatim names or emails excluded from the invited presets")
     var exclusions: [String]
-    @Guide(description: "True for explicitly enabled automatic recording, false for disabled, nil if absent")
-    var recording: Bool?
+    @Guide(description: "Recording preference: on for Aufzeichnung an, off for Aufzeichnung aus or nicht aufzeichnen, unspecified if absent")
+    var recording: RecordingPreference
 
     var fields: SentenceFields {
         var fields = SentenceFields()
@@ -65,7 +80,11 @@ private struct GeneratedSentence {
         fields.attendees = attendees
         fields.presets = presets
         fields.exclusions = exclusions
-        fields.recording = recording
+        switch recording {
+        case .unspecified: break
+        case .on: fields.recording = true
+        case .off: fields.recording = false
+        }
         return fields
     }
 }

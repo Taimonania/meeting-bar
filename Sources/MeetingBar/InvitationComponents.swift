@@ -343,16 +343,24 @@ private struct InvitationActionStyle: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if unavailable {
             content.buttonStyle(UnavailableSendStyle())
-        } else if #available(macOS 26, *) {
-            content.buttonStyle(.glassProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 9))
-                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
-                .foregroundStyle(.white)
         } else {
-            content.buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 9))
-                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
-                .foregroundStyle(.white)
+            content.buttonStyle(ReadySendStyle())
+        }
+    }
+}
+
+private struct ReadySendStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        let label = configuration.label
+            .foregroundStyle(.white)
+            .background(Color(red: 0.13, green: 0.17, blue: 0.25), in: shape)
+            .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+        if #available(macOS 26, *) {
+            label.glassEffect(.clear.interactive(), in: shape)
+        } else {
+            label
         }
     }
 }

@@ -6,6 +6,7 @@ import Observation
 @Observable
 final class MenuModel {
     var openCount = 0
+    var popoverIsOpen = false
     var popoverMaxHeight: CGFloat = 600
     var username: String?
     var displayName: String?
@@ -18,7 +19,78 @@ final class MenuModel {
     private(set) var accountGeneration = 0
     private var auth: Authentication?
     private let fixture: UITestFixture?
-    var useOnDeviceModel: Bool { fixture == nil && OnDeviceSentence.isAvailable }
+    var recognitionOptions = RecognitionOptions() {
+        didSet {
+            guard fixture == nil else { return }
+            RecognitionPreferences.options = recognitionOptions
+            if recognitionOptions.claudeEnabled { showClaudeOffer = false }
+            if oldValue.claudeEnabled != recognitionOptions.claudeEnabled ||
+                oldValue.claudeOverride != recognitionOptions.claudeOverride {
+                claudeReady = false
+                discoverInBackground()
+            }
+        }
+    }
+    private(set) var claudeExecutable: URL?
+    private var claudeReady = false
+    private var discovery: Task<Void, Never>?
+    private var anthropicKey: String?
+    var showClaudeOffer = false
+    var hasAnthropicKey: Bool { anthropicKey != nil }
+
+    var claudeStatus: String {
+        if claudeExecutable == nil { return "Status: nicht gefunden" }
+        if !recognitionOptions.claudeEnabled { return "Status: deaktiviert" }
+        if discovery != nil { return "Status: prüft Anmeldung …" }
+        return claudeReady ? "Status: bereit" : "Status: nicht angemeldet"
+    }
+
+    func recognition(preferred: SentenceProvider? = nil) -> SentenceRecognition {
+        if fixture != nil { return SentenceRecognition(preferred: .fallback, claude: nil, apiKey: nil) }
+        return recognitionOptions.recognition(claude: claudeReady ? claudeExecutable : nil,
+                                              apiKey: anthropicKey, preferred: preferred)
+    }
+
+    var recognitionLabel: String {
+        switch recognition().provider {
+        case .claudeCode: "Erkennung: Claude Code (\(recognitionOptions.claudeModel.label))"
+        case .anthropic: "Erkennung: Anthropic API (\(recognitionOptions.apiModel.label))"
+        case let provider?: "Erkennung: \(provider.label)"
+        case nil: "Erkennung: Anbieter nicht verfügbar"
+        }
+    }
+
+    func waitForRecognition() async { await discovery?.value }
+
+    private func discoverInBackground() {
+        discovery?.cancel()
+        discovery = Task { [weak self] in
+            await self?.discoverRecognition()
+            if !Task.isCancelled { self?.discovery = nil }
+        }
+    }
+
+    func discoverRecognition() async {
+        guard fixture == nil else { return }
+        let override = recognitionOptions.claudeOverride
+        let enabled = recognitionOptions.claudeEnabled
+        let executable = await SentenceRecognition.findClaude(override: override)
+        var ready = false
+        if enabled, !Task.isCancelled, let executable { ready = await SentenceRecognition.hasClaudeSubscription(executable) }
+        guard !Task.isCancelled, override == recognitionOptions.claudeOverride,
+              enabled == recognitionOptions.claudeEnabled else { return }
+        claudeExecutable = executable
+        claudeReady = ready
+        if !enabled && executable != nil && !RecognitionPreferences.showedClaudeOffer { showClaudeOffer = true }
+    }
+
+    func markClaudeOfferSeen() { RecognitionPreferences.showedClaudeOffer = true }
+
+    func refreshAnthropicKey() throws {
+        guard fixture == nil else { return }
+        anthropicKey = try RecognitionPreferences.readKey()
+    }
+
     var filledFixture: Bool { fixture?.filled == true }
     var timeFixture: TimeFixture? { fixture?.timeFixture }
     var presetFixture: PresetFixture? { fixture?.presetFixture }
@@ -35,6 +107,9 @@ final class MenuModel {
             }
             return
         }
+        recognitionOptions = RecognitionPreferences.options
+        try? refreshAnthropicKey()
+        discoverInBackground()
         do {
             auth = try Authentication()
         } catch { notice = Authentication.message(error) }

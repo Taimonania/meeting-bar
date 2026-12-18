@@ -145,6 +145,67 @@ private func resolutionChecks() async throws -> Int {
     return 10
 }
 
+func providerChecks() async throws -> Int {
+    let binary = URL(filePath: "/opt/homebrew/bin/claude")
+    let cases: [(SentenceProvider?, URL?, String?, Bool, SentenceProvider?)] = [
+        (nil, binary, "configured", true, .apple),
+        (nil, binary, "configured", false, .claudeCode),
+        (nil, nil, "configured", false, .anthropic),
+        (nil, nil, nil, false, .fallback),
+        (.fallback, binary, "configured", true, .fallback),
+        (.anthropic, binary, nil, true, nil),
+    ]
+    for (preferred, claude, key, apple, expected) in cases {
+        let recognition = SentenceRecognition(preferred: preferred, claude: claude, apiKey: key, appleAvailable: apple)
+        try expect(recognition.provider == expected, detail: "Recognition provider priority and override")
+    }
+
+    let payload = #"{"title":"Mit Rebar reden","date":"2026-12-22","start":"13:00","end":"13:20","duration":null,"attendees":["Rebar"],"presets":[],"exclusions":[],"recording":null}"#
+    let fields = try SentenceRecognition.decode(Data(payload.utf8), context: context)
+    let person = Person(name: "Rebar Hassan", email: "rebar@example.invalid")
+    let result = try await context.resolve(fields, presets: []) { query in
+        try expect(query == "Rebar", detail: "Directory search receives the actual name mention")
+        return [person]
+    }
+    try expect(result.title == "Mit Rebar reden" && context.dayText(result.day) == "2026-12-22" &&
+               result.minutes == 780 && result.duration == 20 && result.selection.people == [person],
+               detail: "Structured result uses shared resolver and derives duration")
+    for invalid in [
+        payload.replacingOccurrences(of: "13:20", with: "12:50"),
+        payload.replacingOccurrences(of: #""duration":null"#, with: #""duration":30"#),
+        payload.replacingOccurrences(of: #","recording":null"#, with: ""),
+        payload.replacingOccurrences(of: #""title":"Mit Rebar reden""#, with: #""title":"Mit Rebar reden","extra":50"#),
+        payload.replacingOccurrences(of: "2026-12-22", with: "2026-02-31"),
+        payload.replacingOccurrences(of: #"["Rebar"]"#, with: #"["Rebar", 5]"#),
+    ] {
+        do {
+            _ = try SentenceRecognition.decode(Data(invalid.utf8), context: context)
+            throw SentenceFailure(description: "Invalid provider response accepted")
+        } catch is MeetingError {}
+    }
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let executable = directory.appending(path: "claude")
+    let script = """
+    #!/bin/sh
+    case " $* " in
+        *' --no-session-persistence --tools  --strict-mcp-config --safe-mode '*) ;;
+        *) exit 20 ;;
+    esac
+    /usr/bin/grep -q 'Mit Rebar reden am Dienstag um 13 Uhr für 20min' || exit 21
+    /bin/echo '{"is_error":false,"structured_output":\(payload)}'
+    """
+    try Data(script.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let recognition = SentenceRecognition(preferred: .claudeCode, claude: executable, apiKey: nil, appleAvailable: false)
+    let input = "Mit Rebar reden am Dienstag um 13 Uhr für 20min"
+    let extracted = try await recognition.extract(input, context: context, presets: [])
+    try expect(extracted.attendees == ["Rebar"] && extracted.duration == 20,
+               detail: "Claude runner uses stdin and the structured response")
+    return cases.count + 8
+}
+
 func onDeviceSmoke() async throws {
     print("Apple Intelligence: \(OnDeviceSentence.availability)")
     guard OnDeviceSentence.isAvailable else { return }
@@ -181,4 +242,42 @@ private struct SentenceFailure: LocalizedError {
 
 private func expect(_ condition: Bool, detail: String) throws {
     guard condition else { throw SentenceFailure(description: detail) }
+}
+
+func compareSentenceProviders() async throws {
+    print("Apple Intelligence: \(OnDeviceSentence.availability)")
+    guard OnDeviceSentence.isAvailable, let claude = await SentenceRecognition.findClaude(),
+          await SentenceRecognition.hasClaudeSubscription(claude) else {
+        throw SentenceFailure(description: "Both Apple Intelligence and the Claude subscription are required.")
+    }
+    let presets = [try Preset(name: "AGS Alle", people: [
+        Person(name: "Jonas Keller", email: "jonas@example.invalid"),
+        Person(name: "Lea Weiss", email: "lea@example.invalid"),
+    ])]
+    let cases: [(String, String, String, Int?, [String], [String], Bool?)] = [
+        ("Mit Rebar reden am Dienstag um 13 Uhr für 20min", "2026-12-22", "13:00", 20, ["Rebar"], [], nil),
+        ("Sprint Review morgen um 13:30 mit AGS Alle ohne Jonas, 45 min", "2026-12-19", "13:30", 45, [], ["Jonas"], nil),
+        ("Projektstart Montag um 9 für 1,5 h mit eva@example.invalid, Aufzeichnung aus",
+         "2026-12-21", "09:00", 90, ["eva@example.invalid"], [], false),
+        ("Budgetplanung übermorgen von 14:15 bis 15:00", "2026-12-20", "14:15", 45, [], [], nil),
+        ("Dienstag um 16 Uhr für 25 Minuten mit Lea und Jonas die Roadmap besprechen",
+         "2026-12-22", "16:00", 25, ["Lea", "Jonas"], [], nil),
+    ]
+    for (sentence, date, time, duration, people, excludes, recording) in cases {
+        print(sentence)
+        for provider in [SentenceProvider.apple, .claudeCode] {
+            let recognition = SentenceRecognition(preferred: provider, claude: claude, apiKey: nil)
+            let start = ContinuousClock.now
+            do {
+                let fields = try await recognition.extract(sentence, context: context, presets: presets)
+                let preset = sentence.contains("AGS Alle") ? ["AGS Alle"] : []
+                let matches = !fields.title.isEmpty && fields.date == date && fields.time == time &&
+                    fields.duration == duration && Set(fields.attendees) == Set(people) &&
+                    fields.presets == preset && fields.exclusions == excludes && fields.recording == recording
+                print("  \(provider.label) \(start.duration(to: .now)): \(matches ? "PASS" : "PARTIAL") \(fields)")
+            } catch {
+                print("  \(provider.label) \(start.duration(to: .now)): ERROR \(error.localizedDescription)")
+            }
+        }
+    }
 }

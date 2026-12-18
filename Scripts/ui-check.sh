@@ -224,6 +224,8 @@ else
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
 fi
 stop_app
+snapshot 14-edit-shortcuts-and-confirmation --ui-test-edit-shortcuts
+snapshot 15-presets-edit-shortcuts --ui-test-edit-shortcuts --ui-test-presets expanded
 echo "$result" | tee "$output/result.txt"
 
 if ! $ax_available && $require_ax; then exit 1; fi

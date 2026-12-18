@@ -286,6 +286,10 @@ struct MeetingCoreChecks {
             try await onDeviceSmoke()
             return
         }
+        if CommandLine.arguments.dropFirst().elementsEqual(["--compare-sentence-providers"]) {
+            try await compareSentenceProviders()
+            return
+        }
         try recoversOnlyUnambiguousAccountsUnlessSignedOut()
         try parsesLocalTimeAndRejectsMissingHour()
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
@@ -300,8 +304,9 @@ struct MeetingCoreChecks {
         try await mapsRecordingModesAndChecksGraphReadBack()
         try await calendarViewReadsBusyBlocksAcrossPages()
         let count = try await sentenceChecks()
+        let providerCount = try await providerChecks()
         let timeCount = try invitationTimeChecks()
-        print("13 Meeting Core checks, \(count) sentence cases, and \(timeCount) invitation time cases passed.")
+        print("13 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, and \(timeCount) invitation time cases passed.")
     }
 }
 
