@@ -390,7 +390,7 @@ private struct LoginSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Beim Anmelden starten", isOn: Binding(get: { enabled }, set: change))
+            Toggle("Beim Anmelden starten", isOn: Binding(get: { enabled }, set: { change($0) }))
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("settings.start-at-login")
             if status == .requiresApproval {

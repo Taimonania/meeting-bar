@@ -2,9 +2,13 @@ import AppKit
 import MeetingCore
 import Observation
 
+enum MenuPage { case meeting, presets, settings }
+
 @MainActor
 @Observable
 final class MenuModel {
+    var page = MenuPage.meeting
+    var confirmingSignOut = false
     var openCount = 0
     var popoverIsOpen = false
     var popoverMaxHeight: CGFloat = 600
