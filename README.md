@@ -9,7 +9,7 @@ MeetingCreator is a macOS 14+ menu bar app for scheduling Microsoft Teams meetin
 1. Download `MeetingCreator-<version>.zip` from the [latest release](https://github.com/Taimonania/meeting-creator/releases/latest). Unzip it, drag **MeetingCreator.app** to **Applications**, and open it.
 2. Click the Lämpchen icon in the menu bar and sign in with a Microsoft 365 work or school account.
 3. Type `Sprint Review morgen 13:30 mit Team Alle ohne Jonas, 45 min`. Create **Team Alle** under **Vorlagen** first, or type the names of people in your directory.
-4. Check the invitation card. Click the time flag to edit the start, end, or duration. To see earlier or later hours, swipe across the time band or use its arrows. Click the recording stamp to change automatic recording and send with the button or **⌘↩**.
+4. Check the invitation card. Click the time flag to edit the start, end, or duration. Click an empty part of the time band to place the meeting or drag there to draw a new time window. Swipe over the band or use its arrows to see earlier or later hours. Click the recording stamp to change automatic recording and send with the button or **⌘↩**.
 
 ## Sentence recognition
 
