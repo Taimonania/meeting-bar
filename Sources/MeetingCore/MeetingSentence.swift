@@ -28,6 +28,14 @@ public struct MeetingSentence: Sendable {
     private static let weekdays = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
     private static let dayPattern = #"heute|morgen|übermorgen|sonntag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|[0-9]{1,2}\.[0-9]{1,2}\.(?:[0-9]{4})?"#
 
+    private static var recordingPattern: Regex<(Substring, Substring)> {
+        /(?i)(?:^|[,\s]+)Aufzeichnung\s+(an|aus)(?=\s*$|,)/
+    }
+
+    func explicitRecording(in line: String) -> Bool? {
+        line.firstMatch(of: Self.recordingPattern).map { $0.1.lowercased() == "an" }
+    }
+
     public func fallback(_ input: String) throws -> SentenceFields {
         var fields = SentenceFields()
         var line = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -44,7 +52,7 @@ public struct MeetingSentence: Sendable {
             line.replaceSubrange(match.range, with: placeholder)
         }
 
-        if let match = line.firstMatch(of: /(?i)(?:^|[,\s]+)Aufzeichnung\s+(an|aus)(?=\s*$|,)/) {
+        if let match = line.firstMatch(of: Self.recordingPattern) {
             fields.recording = match.1.lowercased() == "an"
             line.replaceSubrange(match.range, with: " ")
         }
@@ -217,7 +225,7 @@ public struct MeetingSentence: Sendable {
         Extract the meeting details from the quoted sentence. Use the user's words for the title.
         Copy each invited name or email exactly as written. Never expand a first name or include adjacent verbs, dates or times.
         For example, “Mit Nora sprechen am Dienstag” has title “Mit Nora sprechen” and attendee “Nora”.
-        A known preset requested after „mit“ belongs only in presets. „ohne“ belongs only in exclusions.
+        A known preset requested after „mit“ is invited. If the schema has a separate presets field, put known presets only there. „ohne“ belongs only in exclusions.
         Resolve explicit dates to local YYYY-MM-DD and times to 24-hour HH:mm or null.
         For a weekday, use the next occurrence. If it is today, use today unless its stated start time has passed.
         For an explicit end time use end. For an explicit length use duration in minutes. Leave absent fields null or empty.

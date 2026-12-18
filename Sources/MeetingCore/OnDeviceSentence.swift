@@ -33,9 +33,13 @@ public enum OnDeviceSentence {
                 let response = try await session.respond(to: "Local date reference: \(calendar)\n" + prompt,
                                                          generating: GeneratedSentence.self)
                 var fields = response.content.fields
-                fields.attendees.removeAll { attendee in
-                    fields.presets.contains { $0.caseInsensitiveCompare(attendee) == .orderedSame }
+                for preset in mentionedPresets where fields.attendees.contains(where: {
+                    $0.caseInsensitiveCompare(preset.name) == .orderedSame
+                }) {
+                    fields.presets.append(preset.name)
+                    fields.attendees.removeAll { $0.caseInsensitiveCompare(preset.name) == .orderedSame }
                 }
+                fields.recording = context.explicitRecording(in: input) ?? fields.recording
                 return try context.applyingEnd(response.content.end, to: fields)
             }
         }
@@ -62,10 +66,8 @@ private struct GeneratedSentence {
     var end: String?
     @Guide(description: "Explicit duration such as 20 min or 1,5 h converted to whole minutes, nil if absent")
     var duration: Int?
-    @Guide(description: "Only the invited name or email exactly as written, for example Nora in Mit Nora sprechen. No surname expansion, adjacent words, or preset names.")
+    @Guide(description: "Invited names, email addresses, or known presets exactly as written. For Mit Nora sprechen, return Nora. Use an empty list if no invitations are requested.")
     var attendees: [String]
-    @Guide(description: "Verbatim invited names of known presets")
-    var presets: [String]
     @Guide(description: "Verbatim names or emails excluded from the invited presets")
     var exclusions: [String]
     @Guide(description: "Recording preference: on for Aufzeichnung an, off for Aufzeichnung aus or nicht aufzeichnen, unspecified if absent")
@@ -78,7 +80,6 @@ private struct GeneratedSentence {
         fields.time = time
         fields.duration = duration
         fields.attendees = attendees
-        fields.presets = presets
         fields.exclusions = exclusions
         switch recording {
         case .unspecified: break
