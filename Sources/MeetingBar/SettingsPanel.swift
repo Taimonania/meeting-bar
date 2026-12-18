@@ -127,6 +127,7 @@ struct SettingsPanel: View {
                 case .mcp:
                     ConnectionSettings(fixture: model.isFixture)
                 case .app:
+                    AboutApp()
                     LoginSettings(fixture: model.isFixture)
                 }
             }
@@ -378,6 +379,45 @@ private struct ConnectionSettings: View {
             .buttonStyle(SettingsActionStyle())
             .accessibilityIdentifier("settings.copy-mcp-config")
         }
+    }
+}
+
+private struct AboutApp: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button {
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: icon])
+        } label: {
+            HStack(spacing: 10) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 38, height: 38)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Über \(AppIdentity.name)").fontWeight(.semibold)
+                    Text("Version \(AppIdentity.version)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.about")
+    }
+
+    private var icon: NSImage {
+        if colorScheme == .dark, let darkIcon = AppArtwork.image("AppIconDark", extension: "png") {
+            return darkIcon
+        }
+        return NSApp.applicationIconImage
     }
 }
 

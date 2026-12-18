@@ -125,7 +125,7 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if testOptions == nil { statusItem.autosaveName = "MeetingBar" }
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
-        statusItem.button?.image = NSImage(systemSymbolName: "video", accessibilityDescription: "Meeting Bar")
+        statusItem.button?.image = AppArtwork.statusIcon
         statusItem.button?.setAccessibilityIdentifier("app.status")
 
         if testOptions != nil {

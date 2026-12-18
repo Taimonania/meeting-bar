@@ -77,6 +77,7 @@ chmod +x "$executable"
 
 plist="$contents/Info.plist"
 cp App/Info.plist "$plist"
+cp App/Icons/* "$contents/Resources/"
 config=${ENTRA_CONFIG:-App/Entra.default.json}
 if [[ -f "$config" ]]; then
     /usr/bin/python3 - "$config" <<'PY'
