@@ -355,7 +355,8 @@ struct MeetingCoreChecks {
         let suggestionCount = try inviteSuggestionChecks()
         let timeCount = try invitationTimeChecks()
         let viewportCount = try timeBandViewportChecks()
-        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, \(timeCount) invitation time cases, and \(viewportCount) time band viewport cases passed.")
+        let gestureCount = try timeBandGestureChecks()
+        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, \(timeCount) invitation time cases, \(viewportCount) time band viewport cases, and \(gestureCount) time band gesture and axis cases passed.")
     }
 }
 

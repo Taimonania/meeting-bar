@@ -175,6 +175,7 @@ struct UITestOptions {
         } else {
             try await sendKey(51, "\u{7F}")
         }
+        try await verifyTimeBandGestures(in: window, view: view, start: start, end: end)
         try require(window.makeFirstResponder(end), "The screenshot should show focus on end.")
         try await Task.sleep(for: .milliseconds(50))
         try require(focused(end), "End should remain focused for the screenshot.")
@@ -309,6 +310,67 @@ struct UITestOptions {
         try await send(53, "\u{1B}")
         guard model.page == .meeting else { throw MeetingError.message("A second Escape did not return to New Meeting.") }
         print("Escape and Command-[ returned to New Meeting. Escape cancelled sign-out confirmation first.")
+    }
+
+    @MainActor
+    private static func verifyTimeBandGestures(in window: NSWindow, view: NSView,
+                                               start: NSTextField, end: NSTextField) async throws {
+        func track(in view: NSView) -> NSView? {
+            if view.identifier?.rawValue == "time.band.track" { return view }
+            return view.subviews.lazy.compactMap { track(in: $0) }.first
+        }
+        guard let band = track(in: view), band.bounds.width > 0 else {
+            throw MeetingError.message("The fixture could not locate the time band for mouse events.")
+        }
+
+        func bandBounds() -> CGRect { band.convert(band.bounds, to: nil) }
+        func x(_ minute: Int) -> CGFloat {
+            let bounds = bandBounds()
+            return bounds.minX + CGFloat(minute - 480) / 720 * bounds.width
+        }
+        var eventNumber = 0
+        func gesture(from: CGFloat, to: CGFloat, holdAtEnd: Duration = .zero) async throws {
+            var events: [(NSEvent.EventType, CGFloat, Float)] = [(.leftMouseDown, from, 1)]
+            if from != to {
+                for step in 1...4 {
+                    events.append((.leftMouseDragged, from + (to - from) * CGFloat(step) / 4, 1))
+                }
+            }
+            events.append((.leftMouseUp, to, 0))
+            for (type, x, pressure) in events {
+                if type == .leftMouseUp { try await Task.sleep(for: holdAtEnd) }
+                eventNumber += 1
+                let location = CGPoint(x: x, y: bandBounds().midY)
+                guard let event = NSEvent.mouseEvent(with: type, location: location,
+                                                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber,
+                                                     clickCount: 1, pressure: pressure) else {
+                    throw MeetingError.message("The fixture could not construct a mouse event.")
+                }
+                window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        func check(_ expectedStart: String, _ expectedEnd: String, _ action: String) throws {
+            guard start.stringValue == expectedStart, end.stringValue == expectedEnd else {
+                throw MeetingError.message("\(action): expected \(expectedStart)–\(expectedEnd), saw \(start.stringValue)–\(end.stringValue).")
+            }
+        }
+        try await gesture(from: x(795), to: x(795))
+        try check("13:15", "14:45", "Clicking the empty track keeps the duration")
+        try await gesture(from: x(900), to: x(960))
+        try check("15:00", "16:00", "Dragging the empty track draws an interval")
+        try await gesture(from: x(930), to: x(960))
+        try check("15:30", "16:30", "Dragging the selection moves an interval")
+        try await gesture(from: x(930) + 2, to: x(900) + 2)
+        try check("15:00", "16:30", "Dragging the leading handle resizes an interval")
+        try await gesture(from: x(990) - 2, to: x(1005) - 2)
+        try check("15:00", "16:45", "Dragging the trailing handle resizes an interval")
+        try await gesture(from: x(1140), to: x(1200) - 1, holdAtEnd: .milliseconds(400))
+        guard start.stringValue == "19:00", try InvitationTime.parseClock(end.stringValue) >= 1215 else {
+            throw MeetingError.message("Holding the drag near the edge did not scroll the band and extend the interval.")
+        }
+        print("The time band passed click, draw, move, both resize gestures, and edge scrolling in its fixture window.")
     }
 
     @MainActor

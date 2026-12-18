@@ -105,16 +105,15 @@ private struct DayTile: View {
 }
 
 struct TimeBand: View {
-    private enum DragTarget { case move, leading, trailing }
-
     private struct WindowDrag {
-        let target: DragTarget
-        let start: Int
-        let duration: Int
+        let target: TimeBandGesture
+        let original: InvitationTime
+        let pressedMinute: Int
         let viewportStart: Int
         let originX: CGFloat
         let width: CGFloat
         var x: CGFloat
+        var moved = false
     }
 
     let time: InvitationTime
@@ -127,9 +126,7 @@ struct TimeBand: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewport: TimeBandViewport
     @State private var windowDrag: WindowDrag?
-    @State private var panAnchor: (viewport: TimeBandViewport, moved: Bool)?
-    @GestureState private var dragged: DragTarget?
-    @GestureState private var panning = false
+    @GestureState private var dragging = false
     @FocusState private var bandFocused: Bool
 
     init(time: InvitationTime, initialViewport: TimeBandViewport, busy: [Range<Int>], fixtureDragging: Bool,
@@ -146,10 +143,17 @@ struct TimeBand: View {
     }
 
     private var range: Range<Int> { viewport.range }
-    private var activeDrag: DragTarget? { fixtureDragging ? .trailing : dragged }
+    private var activeDrag: TimeBandGesture? { fixtureDragging ? .trailing : windowDrag?.target }
+
+    private var visibleSelection: Range<Int>? {
+        guard let start = time.start, let end = time.end else { return nil }
+        let lower = max(start, range.lowerBound)
+        let upper = min(end, range.upperBound)
+        return lower < upper ? lower..<upper : nil
+    }
 
     private var edgeDirection: Int {
-        guard let drag = windowDrag else { return 0 }
+        guard let drag = windowDrag, drag.moved else { return 0 }
         if drag.x <= 14, drag.x < drag.originX - 2 { return -1 }
         if drag.x >= drag.width - 14, drag.x > drag.originX + 2 { return 1 }
         return 0
@@ -159,7 +163,7 @@ struct TimeBand: View {
         switch activeDrag {
         case .leading: [.start]
         case .trailing: [.end, .duration]
-        case .move: [.start, .end]
+        case .move, .empty: [.start, .end]
         case nil: []
         }
     }
@@ -176,8 +180,7 @@ struct TimeBand: View {
             .frame(height: 88)
             axis
         }
-        .onChange(of: dragged) { if dragged == nil { windowDrag = nil } }
-        .onChange(of: panning) { if !panning { panAnchor = nil } }
+        .onChange(of: dragging) { if !dragging { windowDrag = nil } }
         .onChange(of: initialViewport) { show(initialViewport.revealing(time)) }
         .onChange(of: time) {
             guard windowDrag == nil else { return }
@@ -208,7 +211,6 @@ struct TimeBand: View {
         let scale = width / CGFloat(range.count)
         return ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.06))
-                .gesture(pan(scale: scale))
             Canvas { context, size in
                 var ticks = Path()
                 for minute in stride(from: ((range.lowerBound + 59) / 60) * 60, to: range.upperBound, by: 60) {
@@ -236,11 +238,13 @@ struct TimeBand: View {
                 }
             }
             .allowsHitTesting(false)
-            selection(width: width, scale: scale)
+            selection(scale: scale)
         }
         .frame(width: width, height: 36, alignment: .leading)
         .coordinateSpace(name: "time-band")
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .gesture(drag(width: width))
         .background {
             TimeBandWheel { delta, precise in
                 let minutes = (precise ? -delta / max(scale, 0.01) : -delta * 30).rounded()
@@ -268,40 +272,48 @@ struct TimeBand: View {
         }
     }
 
-    @ViewBuilder private func selection(width: CGFloat, scale: CGFloat) -> some View {
-        if let start = time.start, let end = time.end {
-            let lower = max(start, range.lowerBound)
-            let upper = min(end, range.upperBound)
-            if lower < upper {
-                let blockWidth = max(4, CGFloat(upper - lower) * scale)
-                let overlap = busy.contains { $0.overlaps(start..<end) }
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(overlap ? Color.orange : Color.accentColor)
-                    .overlay {
-                        HStack(spacing: 0) {
-                            if start == lower { handle(.leading, width: width, blockWidth: blockWidth) }
-                            Rectangle().fill(.clear).contentShape(Rectangle())
-                                .gesture(drag(.move, width: width))
-                            if end == upper { handle(.trailing, width: width, blockWidth: blockWidth) }
-                        }
+    @ViewBuilder private func selection(scale: CGFloat) -> some View {
+        if let visible = visibleSelection, let start = time.start, let end = time.end {
+            let blockWidth = self.blockWidth(visible, scale: scale)
+            let overlap = busy.contains { $0.overlaps(start..<end) }
+            RoundedRectangle(cornerRadius: 5)
+                .fill(overlap ? Color.orange : Color.accentColor)
+                .overlay {
+                    HStack(spacing: 0) {
+                        if start == visible.lowerBound { handle(.leading, blockWidth: blockWidth) }
+                        Spacer(minLength: 0)
+                        if end == visible.upperBound { handle(.trailing, blockWidth: blockWidth) }
                     }
-                    .frame(width: blockWidth, height: 28)
-                    .offset(x: CGFloat(lower - range.lowerBound) * scale)
-            }
+                }
+                .frame(width: blockWidth, height: 28)
+                .offset(x: CGFloat(visible.lowerBound - range.lowerBound) * scale)
         }
+    }
+
+    private func blockWidth(_ visible: Range<Int>, scale: CGFloat) -> CGFloat { max(4, CGFloat(visible.count) * scale) }
+    private func handleWidth(in blockWidth: CGFloat) -> CGFloat { min(9, blockWidth / 3) }
+
+    private func target(at x: CGFloat, width: CGFloat) -> TimeBandGesture {
+        guard let visible = visibleSelection else { return .empty }
+        let scale = width / CGFloat(range.count)
+        let block = blockWidth(visible, scale: scale)
+        let xInBlock = x - CGFloat(visible.lowerBound - range.lowerBound) * scale
+        guard (0..<block).contains(xInBlock) else { return .empty }
+        let handle = handleWidth(in: block)
+        if time.start == visible.lowerBound, xInBlock < handle { return .leading }
+        if time.end == visible.upperBound, xInBlock >= block - handle { return .trailing }
+        return .move
     }
 
     private var axis: some View {
         HStack(spacing: 4) {
             panButton(-1)
             GeometryReader { proxy in
-                let inner = stride(from: ((range.lowerBound + 119) / 120) * 120, to: range.upperBound, by: 120)
-                    .filter { $0 - range.lowerBound >= 60 && range.upperBound - $0 >= 60 }
-                ForEach([range.lowerBound] + inner + [range.upperBound], id: \.self) { minute in
+                ForEach(viewport.hourMarks, id: \.self) { minute in
                     let x = CGFloat(minute - range.lowerBound) / CGFloat(range.count) * proxy.size.width
-                    Text(bandClock(minute))
+                    Text("\(minute / 60)")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .position(x: min(max(x, 17), proxy.size.width - 17), y: proxy.size.height / 2)
+                        .position(x: min(max(x, 9), proxy.size.width - 9), y: proxy.size.height / 2)
                 }
             }
             .accessibilityHidden(true)
@@ -334,66 +346,43 @@ struct TimeBand: View {
 
     private func adjust(_ start: Int, _ duration: Int) { update(InvitationTime(start: start, duration: duration)) }
 
-    private func handle(_ target: DragTarget, width: CGFloat, blockWidth: CGFloat) -> some View {
+    private func handle(_ target: TimeBandGesture, blockWidth: CGFloat) -> some View {
         Capsule().fill(activeDrag == target ? Color.yellow : .white.opacity(0.85)).frame(width: 2, height: 13)
-            .frame(width: min(9, blockWidth / 3), height: 28)
-            .contentShape(Rectangle())
-            .gesture(drag(target, width: width))
+            .frame(width: handleWidth(in: blockWidth), height: 28)
     }
 
-    private func pan(scale: CGFloat) -> some Gesture {
+    private func drag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("time-band"))
-            .updating($panning) { _, state, _ in state = true }
+            .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
-                guard scale > 0 else { return }
-                var anchor = panAnchor ?? (viewport, false)
-                anchor.moved = anchor.moved || abs(value.translation.width) >= 4 || abs(value.translation.height) >= 4
-                panAnchor = anchor
-                if anchor.moved {
-                    show(anchor.viewport.shifted(by: Int((-value.translation.width / scale).rounded())), animated: false)
-                }
+                guard width > 0 else { return }
+                bandFocused = true
+                var state = windowDrag ?? WindowDrag(target: target(at: value.startLocation.x, width: width), original: time,
+                                                      pressedMinute: minute(at: value.startLocation.x, width: width),
+                                                      viewportStart: viewport.start, originX: value.startLocation.x,
+                                                      width: width, x: value.location.x)
+                state.x = value.location.x
+                state.moved = state.moved || abs(value.translation.width) >= 4
+                windowDrag = state
+                if state.moved { adjustWindow(state) }
             }
             .onEnded { value in
-                defer { panAnchor = nil }
-                guard scale > 0, panAnchor?.moved != true,
+                defer { windowDrag = nil }
+                guard let windowDrag, windowDrag.target == .empty, !windowDrag.moved,
                       abs(value.translation.width) < 4, abs(value.translation.height) < 4 else { return }
-                bandFocused = true
-                let minute = snap(CGFloat(range.lowerBound) + value.startLocation.x / scale)
-                adjust(min(max(minute, 0), (1439 - time.duration) / 15 * 15), time.duration)
+                update(TimeBandGesture.empty.applying(to: time, at: windowDrag.pressedMinute, delta: nil))
             }
     }
 
-    private func drag(_ target: DragTarget, width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .named("time-band"))
-            .updating($dragged) { _, state, _ in state = target }
-            .onChanged { value in
-                guard width > 0, let start = time.start else { return }
-                bandFocused = true
-                var state = windowDrag ?? WindowDrag(target: target, start: start, duration: time.duration,
-                                                       viewportStart: viewport.start, originX: value.startLocation.x,
-                                                       width: width, x: value.location.x)
-                state.x = value.location.x
-                windowDrag = state
-                adjustWindow(state)
-            }
-            .onEnded { _ in windowDrag = nil }
+    private func minute(at x: CGFloat, width: CGFloat) -> Int {
+        viewport.start + Int((min(max(x, 0), width) * CGFloat(range.count) / width).rounded())
     }
 
     private func adjustWindow(_ drag: WindowDrag) {
-        let scale = drag.width / CGFloat(range.count)
         let x = min(max(0, drag.x), drag.width)
-        let delta = (x - drag.originX) / scale + CGFloat(viewport.start - drag.viewportStart)
-        let end = drag.start + drag.duration
-        switch drag.target {
-        case .move:
-            adjust(min(max(0, snap(CGFloat(drag.start) + delta)), (1439 - drag.duration) / 15 * 15), drag.duration)
-        case .leading:
-            let start = max(0, min(end - 15, snap(CGFloat(drag.start) + delta)))
-            adjust(start, end - start)
-        case .trailing:
-            let finish = min(1439, max(drag.start + 15, snap(CGFloat(end) + delta)))
-            adjust(drag.start, finish - drag.start)
-        }
+        let translation = (x - drag.originX) * CGFloat(range.count) / drag.width
+        let delta = Int(translation.rounded()) + viewport.start - drag.viewportStart
+        update(drag.target.applying(to: drag.original, at: drag.pressedMinute, delta: delta))
     }
 
     private func scrollAtDragEdge(_ direction: Int) async {
@@ -409,7 +398,6 @@ struct TimeBand: View {
         }
     }
 
-    private func snap(_ value: CGFloat) -> Int { Int((value / 15).rounded()) * 15 }
 }
 
 private func bandClock(_ minute: Int) -> String { minute == 1440 ? "24:00" : MeetingSentence.clock(minute) }
@@ -417,7 +405,11 @@ private func bandClock(_ minute: Int) -> String { minute == 1440 ? "24:00" : Mee
 private struct TimeBandWheel: NSViewRepresentable {
     let pan: (CGFloat, Bool) -> Void
 
-    func makeNSView(context: Context) -> WheelView { WheelView() }
+    func makeNSView(context: Context) -> WheelView {
+        let view = WheelView()
+        view.identifier = NSUserInterfaceItemIdentifier("time.band.track")
+        return view
+    }
     func updateNSView(_ view: WheelView, context: Context) { view.pan = pan }
     static func dismantleNSView(_ view: WheelView, coordinator: ()) { view.stopMonitoring() }
 

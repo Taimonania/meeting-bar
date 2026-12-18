@@ -78,6 +78,31 @@ func timeBandViewportChecks() throws -> Int {
     return samples.count + 6
 }
 
+func timeBandGestureChecks() throws -> Int {
+    let normal = TimeBandViewport.standard
+    try expectTime(normal.hourMarks == [480, 600, 720, 840, 960, 1080, 1200], "Default hours, including both edges")
+    try expectTime(normal.shifted(by: -30).hourMarks == [480, 600, 720, 840, 960, 1080], "Fractional edges are hidden")
+    try expectTime(normal.shifted(by: -60).hourMarks == [420, 480, 600, 720, 840, 960, 1080, 1140], "Whole odd hours stay at the edges")
+
+    let initial = InvitationTime(start: 600, duration: 90)
+    let cases: [(TimeBandGesture, Int, Int?, InvitationTime)] = [
+        (.empty, 795, nil, .init(start: 795, duration: 90)),
+        (.empty, 900, 60, .init(start: 900, duration: 60)),
+        (.empty, 960, -60, .init(start: 900, duration: 60)),
+        (.empty, 900, 0, .init(start: 900, duration: 15)),
+        (.move, 620, 30, .init(start: 630, duration: 90)),
+        (.leading, 600, -30, .init(start: 570, duration: 120)),
+        (.trailing, 690, 15, .init(start: 600, duration: 105)),
+        (.move, 600, nil, initial),
+        (.empty, 1439, 15, .init(start: 1424, duration: 15)),
+    ]
+    for (gesture, minute, delta, expected) in cases {
+        let result = try gesture.applying(to: initial, at: minute, delta: delta).checked()
+        try expectTime(result == expected, "Time band gesture \(gesture) at \(minute) with offset \(String(describing: delta))")
+    }
+    return cases.count + 3
+}
+
 private struct InvitationTimeFailure: LocalizedError {
     let example: String
     var errorDescription: String? { "Invitation time case failed: \(example)" }

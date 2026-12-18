@@ -110,6 +110,11 @@ public struct TimeBandViewport: Equatable, Sendable {
     public let hours: Int
     public var range: Range<Int> { start..<(start + hours * 60) }
 
+    public var hourMarks: [Int] {
+        let interior = stride(from: (start / 120 + 1) * 120, to: range.upperBound, by: 120)
+        return [start].filter { $0.isMultiple(of: 60) } + interior + [range.upperBound].filter { $0.isMultiple(of: 60) }
+    }
+
     public init(start: Int, hours: Int) {
         let length = min(max(hours, Self.hoursRange.lowerBound), Self.hoursRange.upperBound)
         self.hours = length
@@ -134,4 +139,35 @@ public struct TimeBandViewport: Equatable, Sendable {
         }
         return self
     }
+}
+
+public enum TimeBandGesture: Sendable {
+    case empty, move, leading, trailing
+
+    public func applying(to time: InvitationTime, at minute: Int, delta: Int?) -> InvitationTime {
+        let latestStart = (1439 - time.duration) / 15 * 15
+        switch (self, time.start, time.end, delta) {
+        case (.empty, _, _, nil):
+            let start = min(max(0, Self.snap(minute)), latestStart)
+            return InvitationTime(start: start, duration: time.duration)
+        case (.empty, _, _, let offset?):
+            let first = min(max(0, Self.snap(minute)), 1439)
+            let last = min(max(0, Self.snap(minute + offset)), 1439)
+            let start = min(first, last, 1424)
+            return InvitationTime(start: start, duration: max(first, last, start + 15) - start)
+        case (.move, let start?, _, let offset?):
+            return InvitationTime(start: min(max(0, Self.snap(start + offset)), latestStart), duration: time.duration)
+        case (.leading, let start?, let end?, let offset?):
+            let newStart = max(0, min(end - 15, Self.snap(start + offset)))
+            return InvitationTime(start: newStart, duration: end - newStart)
+        case (.trailing, let start?, let end?, let offset?):
+            let newEnd = min(1439, max(start + 15, Self.snap(end + offset)))
+            return InvitationTime(start: start, duration: newEnd - start)
+        default:
+            return time
+        }
+    }
+
+    private static func snap(_ minute: Int) -> Int { Int((Double(minute) / 15).rounded()) * 15 }
+
 }
