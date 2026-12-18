@@ -52,6 +52,32 @@ func invitationTimeChecks() throws -> Int {
     return clocks.count + durations.count + invalidClocks.count + invalidDurations.count + 15
 }
 
+func timeBandViewportChecks() throws -> Int {
+    let standard = TimeBandViewport.standard
+    try expectTime(standard.range == 480..<1200, "Default is 08:00 to 20:00")
+    let samples: [(Int?, Int, Range<Int>)] = [
+        (nil, 30, 480..<1200),
+        (18 * 60, 30, 480..<1200),
+        (7 * 60, 30, 390..<1110),
+        (0, 30, 0..<720),
+        (22 * 60, 60, 690..<1410),
+        (23 * 60 + 30, 29, 720..<1440),
+        (4 * 60, 800, 210..<930),
+        (0, 720, 0..<720),
+    ]
+    for (start, duration, expected) in samples {
+        let viewport = standard.revealing(InvitationTime(start: start, duration: duration))
+        try expectTime(viewport.range == expected && viewport.hours == standard.hours, "Reveal without changing the time scale")
+    }
+    let custom = TimeBandViewport(start: 6 * 60, hours: 8)
+    try expectTime(custom.range == 360..<840, "Custom start and span")
+    try expectTime(custom.shifted(by: 60).range == 420..<900, "Pan preserves the span")
+    try expectTime(custom.shifted(by: Int.min).range == 0..<480, "Pan clamps to midnight on the left")
+    try expectTime(custom.shifted(by: Int.max).range == 960..<1440, "Pan clamps to midnight on the right")
+    try expectTime(TimeBandViewport(start: 18 * 60, hours: 100).range == 720..<1440, "Settings clamp length and start")
+    return samples.count + 6
+}
+
 private struct InvitationTimeFailure: LocalizedError {
     let example: String
     var errorDescription: String? { "Invitation time case failed: \(example)" }

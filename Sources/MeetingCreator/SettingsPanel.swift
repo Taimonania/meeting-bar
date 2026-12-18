@@ -1,4 +1,5 @@
 import AppKit
+import MeetingCore
 import ServiceManagement
 import Sparkle
 import SwiftUI
@@ -122,6 +123,8 @@ struct SettingsPanel: View {
                     }
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("settings.record-default")
+                    Divider()
+                    timeBandSettings
                 case .updates:
                     UpdateSettings(updater: updater, fixture: model.isFixture)
                 case .mcp:
@@ -136,12 +139,39 @@ struct SettingsPanel: View {
         .font(.system(size: 13))
     }
 
+    private var timeBandSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Zeitband").fontWeight(.semibold)
+            Text("Startausschnitt für neue Meetings. Im Zeitband kannst du zu früheren oder späteren Uhrzeiten wechseln.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Picker("Ab", selection: Binding(get: { model.timeBandViewport.start / 60 }, set: { hour in
+                    model.timeBandViewport = TimeBandViewport(start: hour * 60, hours: model.timeBandViewport.hours)
+                })) {
+                    ForEach(0...(24 - model.timeBandViewport.hours), id: \.self) { hour in
+                        Text(MeetingSentence.clock(hour * 60)).tag(hour)
+                    }
+                }
+                .accessibilityIdentifier("settings.time-band-start")
+                Picker("Länge", selection: Binding(get: { model.timeBandViewport.hours }, set: { hours in
+                    model.timeBandViewport = TimeBandViewport(start: model.timeBandViewport.start, hours: hours)
+                })) {
+                    ForEach(TimeBandViewport.hoursRange, id: \.self) { hours in Text("\(hours) h").tag(hours) }
+                }
+                .accessibilityIdentifier("settings.time-band-hours")
+            }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+        }
+    }
+
     private var accountCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Microsoft 365").fontWeight(.semibold)
                 Spacer()
-                if let domain = model.username?.split(separator: "@").last { Text(domain).lineLimit(1) }
+                if !model.isFixture, let domain = model.username?.split(separator: "@").last { Text(domain).lineLimit(1) }
             }
             .font(.system(size: 11))
             .foregroundStyle(.white)

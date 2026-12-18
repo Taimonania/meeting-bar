@@ -22,6 +22,7 @@ public enum ClaudeRecognitionModel: String, CaseIterable, Codable, Sendable {
 
 public struct SentenceRecognition: Sendable {
     public let provider: SentenceProvider?
+    private let claudeFailureProvider: SentenceProvider?
     private let claude: URL?
     private let apiKey: String?
     private let claudeModel: ClaudeRecognitionModel
@@ -34,14 +35,37 @@ public struct SentenceRecognition: Sendable {
         self.claudeModel = claudeModel
         self.apiModel = apiModel
         let available: [SentenceProvider] = [
-            appleAvailable ? .apple : nil, claude == nil ? nil : .claudeCode,
+            claude == nil ? nil : .claudeCode, appleAvailable ? .apple : nil,
             apiKey == nil ? nil : .anthropic, .fallback,
         ].compactMap { $0 }
         provider = preferred.map { available.contains($0) ? $0 : nil } ?? available.first
+        claudeFailureProvider = preferred == nil && provider == .claudeCode ? available.dropFirst().first : nil
     }
 
-    public func extract(_ input: String, context: MeetingSentence, presets: [Preset]) async throws -> SentenceFields {
+    public func extract(_ input: String, context: MeetingSentence, presets: [Preset]) async throws
+        -> (fields: SentenceFields, provider: SentenceProvider) {
+        try await extract { provider in
+            try await extract(input, context: context, presets: presets, using: provider)
+        }
+    }
+
+    package func extract(using attempt: (SentenceProvider) async throws -> SentenceFields) async throws
+        -> (fields: SentenceFields, provider: SentenceProvider) {
+        try Task.checkCancellation()
         guard let provider else { throw MeetingError.message("Der gewählte Anbieter ist gerade nicht verfügbar.") }
+        do {
+            return (try await attempt(provider), provider)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            guard let claudeFailureProvider else { throw error }
+            return (try await attempt(claudeFailureProvider), claudeFailureProvider)
+        }
+    }
+
+    private func extract(_ input: String, context: MeetingSentence, presets: [Preset],
+                         using provider: SentenceProvider) async throws -> SentenceFields {
         switch provider {
         case .apple:
             return try await OnDeviceSentence.extract(input, context: context, presets: presets)

@@ -1,3 +1,4 @@
+import AppKit
 import MeetingCore
 import SwiftUI
 
@@ -104,189 +105,352 @@ private struct DayTile: View {
 }
 
 struct TimeBand: View {
-    private enum DragTarget { case move, leading, trailing, new }
+    private enum DragTarget { case move, leading, trailing }
+
+    private struct WindowDrag {
+        let target: DragTarget
+        let start: Int
+        let duration: Int
+        let viewportStart: Int
+        let originX: CGFloat
+        let width: CGFloat
+        var x: CGFloat
+    }
 
     let time: InvitationTime
+    let initialViewport: TimeBandViewport
     let busy: [Range<Int>]
     let fixtureDragging: Bool
     let moveDay: (Int) -> Void
     let update: (InvitationTime) -> Void
     let edit: (InvitationTime.Field, String, Int) -> String
-    @State private var anchor: (start: Int, duration: Int, range: Range<Int>)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var viewport: TimeBandViewport
+    @State private var windowDrag: WindowDrag?
+    @State private var panAnchor: (viewport: TimeBandViewport, moved: Bool)?
     @GestureState private var dragged: DragTarget?
+    @GestureState private var panning = false
     @FocusState private var bandFocused: Bool
 
-    private var range: Range<Int> {
-        if let anchor { return anchor.range }
-        if let start = time.start, let end = time.end, start < 480 || end > 1080 { return 0..<1440 }
-        return 480..<1080
+    init(time: InvitationTime, initialViewport: TimeBandViewport, busy: [Range<Int>], fixtureDragging: Bool,
+         moveDay: @escaping (Int) -> Void, update: @escaping (InvitationTime) -> Void,
+         edit: @escaping (InvitationTime.Field, String, Int) -> String) {
+        self.time = time
+        self.initialViewport = initialViewport
+        self.busy = busy
+        self.fixtureDragging = fixtureDragging
+        self.moveDay = moveDay
+        self.update = update
+        self.edit = edit
+        _viewport = State(initialValue: initialViewport.revealing(time))
     }
 
+    private var range: Range<Int> { viewport.range }
     private var activeDrag: DragTarget? { fixtureDragging ? .trailing : dragged }
+
+    private var edgeDirection: Int {
+        guard let drag = windowDrag else { return 0 }
+        if drag.x <= 14, drag.x < drag.originX - 2 { return -1 }
+        if drag.x >= drag.width - 14, drag.x > drag.originX + 2 { return 1 }
+        return 0
+    }
 
     private var highlighted: Set<InvitationTime.Field> {
         switch activeDrag {
         case .leading: [.start]
         case .trailing: [.end, .duration]
-        case .move, .new: [.start, .end]
+        case .move: [.start, .end]
         case nil: []
         }
     }
 
-    private func adjust(_ start: Int, _ duration: Int) {
-        update(InvitationTime(start: start, duration: duration))
-    }
-
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 4) {
             GeometryReader { proxy in
-                let scale = proxy.size.width / CGFloat(range.count)
-                let start = time.start ?? 660
-                let end = time.end ?? start
-                let point = switch activeDrag {
-                case .leading: Double(start)
-                case .trailing: Double(end)
-                default: Double(start + end) / 2
-                }
-                let x = (point - Double(range.lowerBound)) * scale
-                let flagWidth = min(276, proxy.size.width)
+                let width = proxy.size.width
                 VStack(spacing: 0) {
-                    let flagOffset = min(max(0, x - flagWidth / 2), proxy.size.width - flagWidth)
-                    TimeFlag(time: time, highlighted: highlighted, pointer: min(max(10, x - flagOffset), flagWidth - 10),
-                             edit: edit)
-                        .frame(width: flagWidth)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .offset(x: flagOffset)
-                        .zIndex(1)
-
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.06))
-                            .gesture(drag(.new, scale: scale))
-                        Canvas { context, size in
-                            var ticks = Path()
-                            for minute in stride(from: range.lowerBound, to: range.upperBound, by: 60) {
-                                let x = CGFloat(minute - range.lowerBound) * scale
-                                ticks.move(to: CGPoint(x: x, y: 0))
-                                ticks.addLine(to: CGPoint(x: x, y: size.height))
-                            }
-                            context.stroke(ticks, with: .color(.secondary.opacity(0.16)))
-                            for event in busy {
-                                let lower = max(event.lowerBound, range.lowerBound)
-                                let upper = min(event.upperBound, range.upperBound)
-                                guard lower < upper else { continue }
-                                let rect = CGRect(x: CGFloat(lower - range.lowerBound) * scale, y: 5,
-                                                  width: CGFloat(upper - lower) * scale, height: size.height - 10)
-                                var clipped = context
-                                let area = Path(roundedRect: rect, cornerRadius: 4)
-                                clipped.clip(to: area)
-                                clipped.fill(area, with: .color(.secondary.opacity(0.14)))
-                                var hatch = Path()
-                                for x in stride(from: rect.minX - rect.height, through: rect.maxX, by: 5) {
-                                    hatch.move(to: CGPoint(x: x, y: rect.maxY))
-                                    hatch.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-                                }
-                                clipped.stroke(hatch, with: .color(.secondary.opacity(0.42)))
-                            }
-                        }
-                        .allowsHitTesting(false)
-                        if let start = time.start, let end = time.end {
-                            let width = CGFloat(end - start) * scale
-                            let overlap = busy.contains { $0.overlaps(start..<end) }
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(overlap ? Color.orange : Color.accentColor)
-                                .overlay {
-                                    HStack(spacing: 0) {
-                                        handle(.leading, scale: scale, width: width)
-                                        Rectangle().fill(.clear).contentShape(Rectangle())
-                                            .gesture(drag(.move, scale: scale))
-                                        handle(.trailing, scale: scale, width: width)
-                                    }
-                                }
-                                .frame(width: max(4, width), height: 28)
-                                .offset(x: CGFloat(start - range.lowerBound) * scale)
-                        }
-                    }
-                    .coordinateSpace(name: "time-band")
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .frame(height: 36)
-                    .modifier(BandAccessibility(time: time, busyCount: busy.count, adjust: adjust))
-                    .focusable()
-                    .focused($bandFocused)
-                    .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
-                        switch press.key {
-                        case .upArrow: moveDay(-1)
-                        case .downArrow: moveDay(1)
-                        default:
-                            let change = press.key == .leftArrow ? -15 : 15
-                            let start = time.start ?? 480
-                            if press.modifiers.contains(.shift) {
-                                adjust(start, time.duration + change)
-                            } else {
-                                adjust(start + change, time.duration)
-                            }
-                        }
-                        return .handled
-                    }
+                    flag(width: width)
+                    track(width: width)
                 }
             }
             .frame(height: 88)
-            HStack {
-                let step = range.count == 600 ? 120 : 240
-                ForEach(Array(stride(from: range.lowerBound, through: range.upperBound, by: step)), id: \.self) { minute in
-                    if minute != range.lowerBound { Spacer() }
-                    Text("\(minute / 60)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            axis
+        }
+        .onChange(of: dragged) { if dragged == nil { windowDrag = nil } }
+        .onChange(of: panning) { if !panning { panAnchor = nil } }
+        .onChange(of: initialViewport) { show(initialViewport.revealing(time)) }
+        .onChange(of: time) {
+            guard windowDrag == nil else { return }
+            show(time.start == nil ? initialViewport : viewport.revealing(time))
+        }
+        .task(id: edgeDirection) { await scrollAtDragEdge(edgeDirection) }
+    }
+
+    private func flag(width: CGFloat) -> some View {
+        let start = time.start ?? (range.lowerBound + 180)
+        let end = time.end ?? start
+        let point = switch activeDrag {
+        case .leading: Double(start)
+        case .trailing: Double(end)
+        default: Double(start + end) / 2
+        }
+        let x = (point - Double(range.lowerBound)) * width / CGFloat(range.count)
+        let flagWidth = min(276, width)
+        let offset = min(max(0, x - flagWidth / 2), width - flagWidth)
+        return TimeFlag(time: time, highlighted: highlighted, pointer: min(max(10, x - offset), flagWidth - 10), edit: edit)
+            .frame(width: flagWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .offset(x: offset)
+            .zIndex(1)
+    }
+
+    private func track(width: CGFloat) -> some View {
+        let scale = width / CGFloat(range.count)
+        return ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.06))
+                .gesture(pan(scale: scale))
+            Canvas { context, size in
+                var ticks = Path()
+                for minute in stride(from: ((range.lowerBound + 59) / 60) * 60, to: range.upperBound, by: 60) {
+                    let x = CGFloat(minute - range.lowerBound) * scale
+                    ticks.move(to: CGPoint(x: x, y: 0))
+                    ticks.addLine(to: CGPoint(x: x, y: size.height))
+                }
+                context.stroke(ticks, with: .color(.secondary.opacity(0.16)))
+                for event in busy {
+                    let lower = max(event.lowerBound, range.lowerBound)
+                    let upper = min(event.upperBound, range.upperBound)
+                    guard lower < upper else { continue }
+                    let rect = CGRect(x: CGFloat(lower - range.lowerBound) * scale, y: 5,
+                                      width: CGFloat(upper - lower) * scale, height: size.height - 10)
+                    var clipped = context
+                    let area = Path(roundedRect: rect, cornerRadius: 4)
+                    clipped.clip(to: area)
+                    clipped.fill(area, with: .color(.secondary.opacity(0.14)))
+                    var hatch = Path()
+                    for x in stride(from: rect.minX - rect.height, through: rect.maxX, by: 5) {
+                        hatch.move(to: CGPoint(x: x, y: rect.maxY))
+                        hatch.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+                    }
+                    clipped.stroke(hatch, with: .color(.secondary.opacity(0.42)))
+                }
+            }
+            .allowsHitTesting(false)
+            selection(width: width, scale: scale)
+        }
+        .frame(width: width, height: 36, alignment: .leading)
+        .coordinateSpace(name: "time-band")
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .background {
+            TimeBandWheel { delta, precise in
+                let minutes = (precise ? -delta / max(scale, 0.01) : -delta * 30).rounded()
+                show(viewport.shifted(by: Int(min(max(minutes, -1440), 1440))), animated: !precise)
+            }
+            .allowsHitTesting(false)
+        }
+        .modifier(BandAccessibility(time: time, range: range, busyCount: busy.count, adjust: adjust))
+        .focusable()
+        .focused($bandFocused)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+            switch press.key {
+            case .upArrow: moveDay(-1)
+            case .downArrow: moveDay(1)
+            default:
+                let change = press.key == .leftArrow ? -15 : 15
+                let start = time.start ?? initialViewport.start
+                if press.modifiers.contains(.shift) {
+                    adjust(start, time.duration + change)
+                } else {
+                    adjust(start + change, time.duration)
+                }
+            }
+            return .handled
+        }
+    }
+
+    @ViewBuilder private func selection(width: CGFloat, scale: CGFloat) -> some View {
+        if let start = time.start, let end = time.end {
+            let lower = max(start, range.lowerBound)
+            let upper = min(end, range.upperBound)
+            if lower < upper {
+                let blockWidth = max(4, CGFloat(upper - lower) * scale)
+                let overlap = busy.contains { $0.overlaps(start..<end) }
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(overlap ? Color.orange : Color.accentColor)
+                    .overlay {
+                        HStack(spacing: 0) {
+                            if start == lower { handle(.leading, width: width, blockWidth: blockWidth) }
+                            Rectangle().fill(.clear).contentShape(Rectangle())
+                                .gesture(drag(.move, width: width))
+                            if end == upper { handle(.trailing, width: width, blockWidth: blockWidth) }
+                        }
+                    }
+                    .frame(width: blockWidth, height: 28)
+                    .offset(x: CGFloat(lower - range.lowerBound) * scale)
+            }
+        }
+    }
+
+    private var axis: some View {
+        HStack(spacing: 4) {
+            panButton(-1)
+            GeometryReader { proxy in
+                let inner = stride(from: ((range.lowerBound + 119) / 120) * 120, to: range.upperBound, by: 120)
+                    .filter { $0 - range.lowerBound >= 60 && range.upperBound - $0 >= 60 }
+                ForEach([range.lowerBound] + inner + [range.upperBound], id: \.self) { minute in
+                    let x = CGFloat(minute - range.lowerBound) / CGFloat(range.count) * proxy.size.width
+                    Text(bandClock(minute))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        .position(x: min(max(x, 17), proxy.size.width - 17), y: proxy.size.height / 2)
                 }
             }
             .accessibilityHidden(true)
+            panButton(1)
         }
-        .onChange(of: dragged) { if dragged == nil { anchor = nil } }
+        .frame(height: 22)
     }
 
-    private func handle(_ target: DragTarget, scale: CGFloat, width: CGFloat) -> some View {
+    private func panButton(_ direction: Int) -> some View {
+        let next = viewport.shifted(by: direction * 60)
+        let earlier = direction < 0
+        return Button { show(next) } label: {
+            Image(systemName: earlier ? "chevron.left" : "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(.primary.opacity(0.06), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(next == viewport)
+        .opacity(next == viewport ? 0.35 : 1)
+        .accessibilityLabel(earlier ? "Frühere Uhrzeiten anzeigen" : "Spätere Uhrzeiten anzeigen")
+        .accessibilityIdentifier(earlier ? "time.band.earlier" : "time.band.later")
+    }
+
+    private func show(_ next: TimeBandViewport, animated: Bool = true) {
+        guard next != viewport else { return }
+        withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.18) : nil) { viewport = next }
+    }
+
+    private func adjust(_ start: Int, _ duration: Int) { update(InvitationTime(start: start, duration: duration)) }
+
+    private func handle(_ target: DragTarget, width: CGFloat, blockWidth: CGFloat) -> some View {
         Capsule().fill(activeDrag == target ? Color.yellow : .white.opacity(0.85)).frame(width: 2, height: 13)
-            .frame(width: min(9, width / 3), height: 28)
+            .frame(width: min(9, blockWidth / 3), height: 28)
             .contentShape(Rectangle())
-            .gesture(drag(target, scale: scale))
+            .gesture(drag(target, width: width))
     }
 
-    private func drag(_ target: DragTarget, scale: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: target == .new ? 0 : 2, coordinateSpace: .named("time-band"))
-            .updating($dragged) { _, state, _ in state = target }
+    private func pan(scale: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("time-band"))
+            .updating($panning) { _, state, _ in state = true }
             .onChanged { value in
                 guard scale > 0 else { return }
-                bandFocused = true
-                let limits = range
-                let latestEnd = min(1439, limits.upperBound)
-                let tapped = min(latestEnd - 15, max(limits.lowerBound,
-                    limits.lowerBound + snap(value.startLocation.x / scale)))
-                let initial = anchor ?? (time.start ?? tapped, time.duration, limits)
-                anchor = initial
-                let delta = snap(value.translation.width / scale)
-                switch target {
-                case .new:
-                    let end = min(latestEnd, max(limits.lowerBound, tapped + delta))
-                    adjust(min(tapped, end), delta == 0 ? min(initial.duration, latestEnd - tapped) : max(15, abs(end - tapped)))
-                case .move:
-                    let proposed = snap(CGFloat(initial.start) + value.translation.width / scale)
-                    adjust(max(limits.lowerBound, min(latestEnd - initial.duration, proposed)), initial.duration)
-                case .leading:
-                    let end = initial.start + initial.duration
-                    let proposed = snap(CGFloat(initial.start) + value.translation.width / scale)
-                    let start = min(end - 15, max(limits.lowerBound, proposed))
-                    if start >= limits.lowerBound { adjust(start, end - start) }
-                case .trailing:
-                    let proposed = snap(CGFloat(initial.start + initial.duration) + value.translation.width / scale)
-                    adjust(initial.start, max(15, min(latestEnd, proposed) - initial.start))
+                var anchor = panAnchor ?? (viewport, false)
+                anchor.moved = anchor.moved || abs(value.translation.width) >= 4 || abs(value.translation.height) >= 4
+                panAnchor = anchor
+                if anchor.moved {
+                    show(anchor.viewport.shifted(by: Int((-value.translation.width / scale).rounded())), animated: false)
                 }
             }
-            .onEnded { _ in anchor = nil }
+            .onEnded { value in
+                defer { panAnchor = nil }
+                guard scale > 0, panAnchor?.moved != true,
+                      abs(value.translation.width) < 4, abs(value.translation.height) < 4 else { return }
+                bandFocused = true
+                let minute = snap(CGFloat(range.lowerBound) + value.startLocation.x / scale)
+                adjust(min(max(minute, 0), (1439 - time.duration) / 15 * 15), time.duration)
+            }
+    }
+
+    private func drag(_ target: DragTarget, width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("time-band"))
+            .updating($dragged) { _, state, _ in state = target }
+            .onChanged { value in
+                guard width > 0, let start = time.start else { return }
+                bandFocused = true
+                var state = windowDrag ?? WindowDrag(target: target, start: start, duration: time.duration,
+                                                       viewportStart: viewport.start, originX: value.startLocation.x,
+                                                       width: width, x: value.location.x)
+                state.x = value.location.x
+                windowDrag = state
+                adjustWindow(state)
+            }
+            .onEnded { _ in windowDrag = nil }
+    }
+
+    private func adjustWindow(_ drag: WindowDrag) {
+        let scale = drag.width / CGFloat(range.count)
+        let x = min(max(0, drag.x), drag.width)
+        let delta = (x - drag.originX) / scale + CGFloat(viewport.start - drag.viewportStart)
+        let end = drag.start + drag.duration
+        switch drag.target {
+        case .move:
+            adjust(min(max(0, snap(CGFloat(drag.start) + delta)), (1439 - drag.duration) / 15 * 15), drag.duration)
+        case .leading:
+            let start = max(0, min(end - 15, snap(CGFloat(drag.start) + delta)))
+            adjust(start, end - start)
+        case .trailing:
+            let finish = min(1439, max(drag.start + 15, snap(CGFloat(end) + delta)))
+            adjust(drag.start, finish - drag.start)
+        }
+    }
+
+    private func scrollAtDragEdge(_ direction: Int) async {
+        guard direction != 0 else { return }
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(95)) }
+            catch { return }
+            guard let windowDrag, edgeDirection == direction else { return }
+            let next = viewport.shifted(by: direction * 15)
+            guard next != viewport else { return }
+            show(next, animated: false)
+            adjustWindow(windowDrag)
+        }
     }
 
     private func snap(_ value: CGFloat) -> Int { Int((value / 15).rounded()) * 15 }
 }
 
+private func bandClock(_ minute: Int) -> String { minute == 1440 ? "24:00" : MeetingSentence.clock(minute) }
+
+private struct TimeBandWheel: NSViewRepresentable {
+    let pan: (CGFloat, Bool) -> Void
+
+    func makeNSView(context: Context) -> WheelView { WheelView() }
+    func updateNSView(_ view: WheelView, context: Context) { view.pan = pan }
+    static func dismantleNSView(_ view: WheelView, coordinator: ()) { view.stopMonitoring() }
+
+    final class WheelView: NSView {
+        var pan: ((CGFloat, Bool) -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+                let x = event.scrollingDeltaX
+                let y = event.scrollingDeltaY
+                if event.hasPreciseScrollingDeltas, abs(x) <= abs(y) { return event }
+                let delta = x == 0 ? y : x
+                guard delta.isFinite, delta != 0 else { return event }
+                self.pan?(delta, event.hasPreciseScrollingDeltas)
+                return nil
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        }
+    }
+}
+
 private struct BandAccessibility: ViewModifier {
     let time: InvitationTime
+    let range: Range<Int>
     let busyCount: Int
     let adjust: (Int, Int) -> Void
 
@@ -294,19 +458,19 @@ private struct BandAccessibility: ViewModifier {
         content
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Zeitband, \(busyCount) belegte Zeiträume")
-            .accessibilityValue(time.start.map { _ in
-                "\(time.display(.start)) bis \(time.display(.end)), \(time.display(.duration))"
-            } ?? "Uhrzeit fehlt")
+            .accessibilityValue("\(bandClock(range.lowerBound))–\(bandClock(range.upperBound)) sichtbar. " +
+                (time.start.map { _ in "\(time.display(.start)) bis \(time.display(.end)), \(time.display(.duration))" }
+                 ?? "Uhrzeit fehlt"))
             .accessibilityIdentifier("meeting.time-band")
             .accessibilityHint("Pfeile ändern den Beginn um 15 Minuten. Mit Umschalttaste änderst du die Dauer.")
             .accessibilityAdjustableAction { direction in
-                adjust((time.start ?? 480) + (direction == .increment ? 15 : -15), time.duration)
+                adjust((time.start ?? range.lowerBound) + (direction == .increment ? 15 : -15), time.duration)
             }
             .accessibilityAction(named: Text("Dauer um 15 Minuten verlängern")) {
-                adjust(time.start ?? 480, time.duration + 15)
+                adjust(time.start ?? range.lowerBound, time.duration + 15)
             }
             .accessibilityAction(named: Text("Dauer um 15 Minuten verkürzen")) {
-                adjust(time.start ?? 480, time.duration - 15)
+                adjust(time.start ?? range.lowerBound, time.duration - 15)
             }
     }
 }

@@ -20,13 +20,13 @@ func compareSentenceProviders() async throws {
     let clock = ISO8601DateFormatter()
     let context = MeetingSentence(now: clock.date(from: "2026-12-18T10:00:00Z")!,
                                   timeZone: TimeZone(identifier: "Europe/Berlin")!)
-    let presets = [try Preset(name: "AGS Alle", people: [
+    let presets = [try Preset(name: "Team Alle", people: [
         Person(name: "Jonas Keller", email: "jonas@example.invalid"),
         Person(name: "Lea Weiss", email: "lea@example.invalid"),
     ])]
     let cases: [EvaluationCase] = [
-        .init(sentence: "Rebar um 16:30 treffen für eine halbe Stunde zum vorstellen der MeetingCreator App",
-              topic: [["meetingcreator app"], ["vorstell", "präsent", "demo"]], people: ["Rebar"], day: 18, time: "16:30", duration: 30),
+        .init(sentence: "Mira um 16:30 treffen für eine halbe Stunde zum vorstellen der MeetingCreator App",
+              topic: [["meetingcreator app"], ["vorstell", "präsent", "demo"]], people: ["Mira"], day: 18, time: "16:30", duration: 30),
         .init(sentence: "Nora am Dienstag um 9 für 20 min die Roadmap für Q1 erklären",
               topic: [["roadmap"], ["q1", "erstes quartal"]], people: ["Nora"], day: 22, time: "09:00", duration: 20),
         .init(sentence: "Morgen 14 Uhr Eva für 25 Minuten zum Budget 2027 anrufen",
@@ -37,14 +37,14 @@ func compareSentenceProviders() async throws {
               topic: [["onboarding"], ["umstellung", "wechsel", "anpassung", "änderung"]], people: ["Sami"], day: 23, time: "10:00", duration: 60),
         .init(sentence: "Für das Feedback zum Entwurf übermorgen um 15 Uhr eine halbe Stunde mit Lina einplanen",
               topic: [["entwurf"], ["feedback", "rückmeldung"]], people: ["Lina"], day: 20, time: "15:00", duration: 30),
-        .init(sentence: "Morgen von 9:15 bis 9:45 mit AGS Alle ohne Jonas zur Standortplanung",
-              topic: [["standort"]], people: ["AGS Alle"], day: 19, time: "09:15", duration: 30, exclusions: ["Jonas"]),
+        .init(sentence: "Morgen von 9:15 bis 9:45 mit Team Alle ohne Jonas zur Standortplanung",
+              topic: [["standort"]], people: ["Team Alle"], day: 19, time: "09:15", duration: 30, exclusions: ["Jonas"]),
         .init(sentence: "Ruf Ben am Dienstag um 10:30 für 20 Minuten wegen der Reisekosten an",
               topic: [["reisekosten"]], people: ["Ben"], day: 22, time: "10:30", duration: 20),
         .init(sentence: "Roadmap-Abgleich am Montag um 13 Uhr mit Eva und Karim, 30 min",
               topic: [["roadmap"]], people: ["Eva", "Karim"], day: 21, time: "13:00", duration: 30),
-        .init(sentence: "Sprint Review morgen um 13:30 mit AGS Alle ohne Lea für 45 Minuten",
-              topic: [["sprint"], ["review"]], people: ["AGS Alle"], day: 19, time: "13:30", duration: 45, exclusions: ["Lea"]),
+        .init(sentence: "Sprint Review morgen um 13:30 mit Team Alle ohne Lea für 45 Minuten",
+              topic: [["sprint"], ["review"]], people: ["Team Alle"], day: 19, time: "13:30", duration: 45, exclusions: ["Lea"]),
         .init(sentence: "Montag um 16 Uhr für 30 min die Demo für das neue Dashboard vorbereiten",
               topic: [["demo"], ["dashboard"]], people: [], day: 21, time: "16:00", duration: 30),
         .init(sentence: "23.12. um 8:30 für 1,5 h mit eva@example.invalid die Lieferantenauswahl besprechen",
@@ -110,7 +110,7 @@ private func evaluate(_ item: EvaluationCase, recognition: SentenceRecognition, 
         return (good ? "✓ " : "✗ ") + safe
     }
     do {
-        let fields = try await recognition.extract(item.sentence, context: context, presets: presets)
+        let (fields, _) = try await recognition.extract(item.sentence, context: context, presets: presets)
         let title = fields.title.lowercased()
         let titleOK = item.topic.allSatisfy { group in group.contains { title.contains($0) } }
             && (item.permitsGenericTitle || (

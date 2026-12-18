@@ -17,7 +17,7 @@ struct PresetsPanel: View {
         if let fixture = model.presetFixture, let name = fixture.openPreset,
            let preset = model.presets.first(where: { $0.name == name }) {
             _openRow = State(initialValue: .preset(preset.id))
-            _name = State(initialValue: fixture == .conflict ? "AGS Alle" : preset.name)
+            _name = State(initialValue: fixture == .conflict ? "Team Alle" : preset.name)
             _selection = State(initialValue: PeopleSelection(preset.people))
         }
     }

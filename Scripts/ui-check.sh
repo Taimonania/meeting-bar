@@ -150,6 +150,8 @@ if $ax_available; then
     verify --on meeting.week --exists
     verify --on week.day.0 --exists
     verify --on meeting.time-band --exists
+    verify --on time.band.earlier --exists
+    verify --on time.band.later --exists
     verify --on time.input.start --exists
     verify --on time.input.end --exists
     verify --on time.input.duration --exists
@@ -161,16 +163,16 @@ if $ax_available; then
     verify --on attendees.remove.person.nora@example.invalid --exists
     set_value meeting.sentence 'UI fixture meeting morgen 13:30'
     verify --on meeting.title --value-equals 'UI fixture meeting'
-    set_value attendees.search 'AGS Alle'
-    verify --on 'attendees.result.preset.ags alle' --exists
-    press 'attendees.result.preset.ags alle'
-    press 'attendees.expand.ags alle'
-    verify --on 'attendees.member.ags alle.jonas@example.invalid' --exists
-    press 'attendees.member.ags alle.jonas@example.invalid'
-    verify --on meeting.sentence --value-equals 'UI fixture meeting morgen 13:30 mit AGS Alle ohne Jonas Keller, 30 min'
-    press 'attendees.member.ags alle.jonas@example.invalid'
+    set_value attendees.search 'Team Alle'
+    verify --on 'attendees.result.preset.team alle' --exists
+    press 'attendees.result.preset.team alle'
+    press 'attendees.expand.team alle'
+    verify --on 'attendees.member.team alle.jonas@example.invalid' --exists
+    press 'attendees.member.team alle.jonas@example.invalid'
+    verify --on meeting.sentence --value-equals 'UI fixture meeting morgen 13:30 mit Team Alle ohne Jonas Keller, 30 min'
+    press 'attendees.member.team alle.jonas@example.invalid'
     capture 02-preset-members
-    press 'attendees.remove.preset.ags alle'
+    press 'attendees.remove.preset.team alle'
     set_value attendees.search Anna
     verify --on attendees.result.anna@example.invalid --exists
     press attendees.result.anna@example.invalid
@@ -195,8 +197,8 @@ if $ax_available; then
     verify --on presets.delete --exists
     verify --on presets.people.remove.person.carla@example.invalid --exists
     capture 04-saved-preset
-    set_value presets.name 'AGS Alle'
-    verify --on presets.name --value-equals "AGS Alle"
+    set_value presets.name 'Team Alle'
+    verify --on presets.name --value-equals "Team Alle"
     press presets.delete
     press presets.cancel-delete
     press presets.delete
@@ -215,7 +217,11 @@ if $ax_available; then
     verify --on account.username --exists
     verify --on settings.quit --exists
     verify --on recognition.provider --exists
+    verify --on recognition.automatic-order --exists
+    verify --on recognition.automatic-fallback --exists
     press settings.tab.meetings
+    verify --on settings.time-band-start --exists
+    verify --on settings.time-band-hours --exists
     verify --on settings.record-default --exists
     press settings.tab.updates
     verify --on settings.automatic-updates --exists

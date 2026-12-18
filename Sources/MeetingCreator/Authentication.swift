@@ -218,7 +218,7 @@ struct Session {
             let context = MeetingSentence()
             let presets = try store.presets()
             let recognition = await RecognitionPreferences.recognition()
-            let fields = try await recognition.extract(sentence, context: context, presets: presets)
+            let (fields, _) = try await recognition.extract(sentence, context: context, presets: presets)
             let result = try await context.resolve(fields, presets: presets, search: service.search)
             if let issue = result.issues.first {
                 let addresses = issue.candidates.map(\.email).joined(separator: ", ")
