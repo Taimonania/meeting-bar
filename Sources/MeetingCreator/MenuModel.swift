@@ -121,6 +121,7 @@ final class MenuModel {
     init(fixture: UITestFixture? = nil, signedOut: Bool = false) {
         self.fixture = fixture
         if let fixture {
+            timeBandViewport = fixture.timeFixture?.axisViewport ?? .standard
             restoring = false
             if !signedOut {
                 username = fixture.session.username

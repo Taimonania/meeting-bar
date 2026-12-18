@@ -14,9 +14,19 @@ enum PresetFixture: String {
     }
 }
 
-enum TimeFixture: String {
+enum TimeFixture: String, CaseIterable {
     case normal, dragging, edited, overlap, invalid
     case longTitle = "long-title"
+    case eightHourAxis = "eight-hour-axis"
+    case shiftedAxis = "shifted-axis"
+
+    var axisViewport: TimeBandViewport? {
+        switch self {
+        case .eightHourAxis: TimeBandViewport(start: 360, hours: 8)
+        case .shiftedAxis: TimeBandViewport.standard.shifted(by: -30)
+        default: nil
+        }
+    }
 }
 
 struct UITestOptions {
@@ -39,7 +49,7 @@ struct UITestOptions {
             switch option {
             case "--ui-test-times":
                 guard let value = arguments.popFirst(), let fixture = TimeFixture(rawValue: value) else {
-                    throw MeetingError.message("Choose normal, dragging, edited, overlap, invalid, or long-title for --ui-test-times.")
+                    throw MeetingError.message("Choose \(TimeFixture.allCases.map(\.rawValue).joined(separator: ", ")) for --ui-test-times.")
                 }
                 timeFixture = fixture
                 filled = true
@@ -319,11 +329,16 @@ struct UITestOptions {
             if view.identifier?.rawValue == "time.band.track" { return view }
             return view.subviews.lazy.compactMap { track(in: $0) }.first
         }
+        try await Task.sleep(for: .milliseconds(120))
+        view.layoutSubtreeIfNeeded()
         guard let band = track(in: view), band.bounds.width > 0 else {
             throw MeetingError.message("The fixture could not locate the time band for mouse events.")
         }
 
-        func bandBounds() -> CGRect { band.convert(band.bounds, to: nil) }
+        func bandBounds() -> CGRect {
+            view.layoutSubtreeIfNeeded()
+            return band.convert(band.bounds, to: nil)
+        }
         func x(_ minute: Int) -> CGFloat {
             let bounds = bandBounds()
             return bounds.minX + CGFloat(minute - 480) / 720 * bounds.width

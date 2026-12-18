@@ -110,11 +110,6 @@ public struct TimeBandViewport: Equatable, Sendable {
     public let hours: Int
     public var range: Range<Int> { start..<(start + hours * 60) }
 
-    public var hourMarks: [Int] {
-        let interior = stride(from: (start / 120 + 1) * 120, to: range.upperBound, by: 120)
-        return [start].filter { $0.isMultiple(of: 60) } + interior + [range.upperBound].filter { $0.isMultiple(of: 60) }
-    }
-
     public init(start: Int, hours: Int) {
         let length = min(max(hours, Self.hoursRange.lowerBound), Self.hoursRange.upperBound)
         self.hours = length
@@ -138,6 +133,46 @@ public struct TimeBandViewport: Equatable, Sendable {
             return Self(start: min(beginning, end - range.count + 30), hours: hours)
         }
         return self
+    }
+}
+
+package struct TimeBandScale {
+    package struct HourMark {
+        package let minute: Int
+        package let x: CGFloat
+    }
+
+    package let viewport: TimeBandViewport
+    package let width: CGFloat
+
+    package init(viewport: TimeBandViewport, width: CGFloat) {
+        self.viewport = viewport
+        self.width = width
+    }
+
+    private var pointsPerMinute: CGFloat { width / CGFloat(viewport.range.count) }
+
+    package func x(at minute: Int) -> CGFloat {
+        CGFloat(minute - viewport.start) * pointsPerMinute
+    }
+
+    package func minute(at x: CGFloat) -> CGFloat {
+        CGFloat(viewport.start) + x / pointsPerMinute
+    }
+
+    package var ticks: [HourMark] {
+        let start = ((viewport.start + 59) / 60) * 60
+        return stride(from: start, through: viewport.range.upperBound, by: 60)
+            .map { HourMark(minute: $0, x: x(at: $0)) }
+    }
+
+    package func labels(labelWidth: CGFloat, gutter: CGFloat) -> [HourMark] {
+        let halfWidth = labelWidth / 2
+        let showEveryHour = 60 * pointsPerMinute >= labelWidth + 4
+        return ticks.filter { mark in
+            (showEveryHour || mark.minute.isMultiple(of: 120))
+                && mark.x - halfWidth >= -gutter && mark.x + halfWidth <= width + gutter
+        }
     }
 }
 

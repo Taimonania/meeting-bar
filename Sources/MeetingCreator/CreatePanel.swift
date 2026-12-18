@@ -44,8 +44,9 @@ struct CreatePanel: View {
                 ? "Startfreigabe der überarbeiteten MeetingCreator-App mit Auswertung des Pilotbetriebs, Zeitplan für die Teams-Einführung und Übergabe an den internen Support"
                 : "Sprint Review"
             draft.day = context.calendar.date(byAdding: .day, value: 1, to: today) ?? today
-            draft.minutes = model.timeFixture == .normal ? 10 * 60 : 13 * 60 + 30
-            draft.duration = model.timeFixture == .normal ? 90 : 45
+            let morning = model.timeFixture == .normal || model.timeFixture?.axisViewport != nil
+            draft.minutes = morning ? 10 * 60 : 13 * 60 + 30
+            draft.duration = morning ? 90 : 45
             let time = InvitationTime(start: draft.minutes, duration: draft.duration)
             if model.timeFixture == .edited,
                let moved = try? time.editing(.start, text: "1030"),
