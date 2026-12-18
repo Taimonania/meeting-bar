@@ -78,12 +78,30 @@ func timeBandViewportChecks() throws -> Int {
     return samples.count + 6
 }
 
-func timeBandGestureChecks() throws -> Int {
+func timeBandAxisChecks() throws -> Int {
     let normal = TimeBandViewport.standard
-    try expectTime(normal.hourMarks == [480, 600, 720, 840, 960, 1080, 1200], "Default hours, including both edges")
-    try expectTime(normal.shifted(by: -30).hourMarks == [480, 600, 720, 840, 960, 1080], "Fractional edges are hidden")
-    try expectTime(normal.shifted(by: -60).hourMarks == [420, 480, 600, 720, 840, 960, 1080, 1140], "Whole odd hours stay at the edges")
+    let samples: [(TimeBandViewport, CGFloat, CGFloat, [Int])] = [
+        (normal, 318, 10, Array(8...20)),
+        (TimeBandViewport(start: 360, hours: 8), 319.5, 10, Array(6...14)),
+        (normal.shifted(by: -30), 318, 10, Array(8...19)),
+        (normal, 180, 10, Array(stride(from: 8, through: 20, by: 2))),
+        (normal, 318, 0, Array(9...19)),
+    ]
+    for (viewport, width, gutter, expectedHours) in samples {
+        let scale = TimeBandScale(viewport: viewport, width: width)
+        let labels = scale.labels(labelWidth: 18, gutter: gutter)
+        try expectTime(labels.map { $0.minute / 60 } == expectedHours, "Hour labels at width \(width) and start \(viewport.start)")
+        for label in labels {
+            let tick = scale.ticks.first { $0.minute == label.minute }
+            let expectedX = CGFloat(label.minute - viewport.start) * width / CGFloat(viewport.range.count)
+            try expectTime(tick.map { abs($0.x - label.x) <= 0.5 } == true && abs(label.x - expectedX) <= 0.5,
+                           "Hour \(label.minute / 60) is centered on its tick")
+        }
+    }
+    return samples.count
+}
 
+func timeBandGestureChecks() throws -> Int {
     let initial = InvitationTime(start: 600, duration: 90)
     let cases: [(TimeBandGesture, Int, Int?, InvitationTime)] = [
         (.empty, 795, nil, .init(start: 795, duration: 90)),
@@ -100,7 +118,7 @@ func timeBandGestureChecks() throws -> Int {
         let result = try gesture.applying(to: initial, at: minute, delta: delta).checked()
         try expectTime(result == expected, "Time band gesture \(gesture) at \(minute) with offset \(String(describing: delta))")
     }
-    return cases.count + 3
+    return cases.count
 }
 
 private struct InvitationTimeFailure: LocalizedError {

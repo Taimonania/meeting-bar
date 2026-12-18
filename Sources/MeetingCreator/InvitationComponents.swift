@@ -109,7 +109,7 @@ struct TimeBand: View {
         let target: TimeBandGesture
         let original: InvitationTime
         let pressedMinute: Int
-        let viewportStart: Int
+        let originMinute: CGFloat
         let originX: CGFloat
         let width: CGFloat
         var x: CGFloat
@@ -168,17 +168,24 @@ struct TimeBand: View {
         }
     }
 
+    private static let arrowGap: CGFloat = 10
+
     var body: some View {
-        VStack(spacing: 4) {
+        HStack(alignment: .bottom, spacing: Self.arrowGap) {
+            panButton(-1)
             GeometryReader { proxy in
-                let width = proxy.size.width
-                VStack(spacing: 0) {
-                    flag(width: width)
-                    track(width: width)
+                let scale = TimeBandScale(viewport: viewport, width: proxy.size.width)
+                VStack(spacing: 4) {
+                    VStack(spacing: 0) {
+                        flag(scale: scale)
+                        track(scale: scale)
+                    }
+                    .frame(height: 88, alignment: .top)
+                    axis(scale: scale)
                 }
             }
-            .frame(height: 88)
-            axis
+            .frame(height: 114)
+            panButton(1)
         }
         .onChange(of: dragging) { if !dragging { windowDrag = nil } }
         .onChange(of: initialViewport) { show(initialViewport.revealing(time)) }
@@ -189,15 +196,15 @@ struct TimeBand: View {
         .task(id: edgeDirection) { await scrollAtDragEdge(edgeDirection) }
     }
 
-    private func flag(width: CGFloat) -> some View {
+    private func flag(scale: TimeBandScale) -> some View {
+        let width = scale.width
         let start = time.start ?? (range.lowerBound + 180)
         let end = time.end ?? start
-        let point = switch activeDrag {
-        case .leading: Double(start)
-        case .trailing: Double(end)
-        default: Double(start + end) / 2
+        let x = switch activeDrag {
+        case .leading: scale.x(at: start)
+        case .trailing: scale.x(at: end)
+        default: (scale.x(at: start) + scale.x(at: end)) / 2
         }
-        let x = (point - Double(range.lowerBound)) * width / CGFloat(range.count)
         let flagWidth = min(276, width)
         let offset = min(max(0, x - flagWidth / 2), width - flagWidth)
         return TimeFlag(time: time, highlighted: highlighted, pointer: min(max(10, x - offset), flagWidth - 10), edit: edit)
@@ -207,24 +214,22 @@ struct TimeBand: View {
             .zIndex(1)
     }
 
-    private func track(width: CGFloat) -> some View {
-        let scale = width / CGFloat(range.count)
+    private func track(scale: TimeBandScale) -> some View {
         return ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 6).fill(.primary.opacity(0.06))
             Canvas { context, size in
                 var ticks = Path()
-                for minute in stride(from: ((range.lowerBound + 59) / 60) * 60, to: range.upperBound, by: 60) {
-                    let x = CGFloat(minute - range.lowerBound) * scale
-                    ticks.move(to: CGPoint(x: x, y: 0))
-                    ticks.addLine(to: CGPoint(x: x, y: size.height))
+                for tick in scale.ticks {
+                    ticks.move(to: CGPoint(x: tick.x, y: 0))
+                    ticks.addLine(to: CGPoint(x: tick.x, y: size.height))
                 }
                 context.stroke(ticks, with: .color(.secondary.opacity(0.16)))
                 for event in busy {
                     let lower = max(event.lowerBound, range.lowerBound)
                     let upper = min(event.upperBound, range.upperBound)
                     guard lower < upper else { continue }
-                    let rect = CGRect(x: CGFloat(lower - range.lowerBound) * scale, y: 5,
-                                      width: CGFloat(upper - lower) * scale, height: size.height - 10)
+                    let rect = CGRect(x: scale.x(at: lower), y: 5,
+                                      width: scale.x(at: upper) - scale.x(at: lower), height: size.height - 10)
                     var clipped = context
                     let area = Path(roundedRect: rect, cornerRadius: 4)
                     clipped.clip(to: area)
@@ -240,14 +245,15 @@ struct TimeBand: View {
             .allowsHitTesting(false)
             selection(scale: scale)
         }
-        .frame(width: width, height: 36, alignment: .leading)
+        .frame(width: scale.width, height: 36, alignment: .leading)
         .coordinateSpace(name: "time-band")
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
-        .gesture(drag(width: width))
+        .gesture(drag(scale: scale))
         .background {
             TimeBandWheel { delta, precise in
-                let minutes = (precise ? -delta / max(scale, 0.01) : -delta * 30).rounded()
+                guard scale.width > 0 else { return }
+                let minutes = (precise ? scale.minute(at: -delta) - CGFloat(viewport.start) : -delta * 30).rounded()
                 show(viewport.shifted(by: Int(min(max(minutes, -1440), 1440))), animated: !precise)
             }
             .allowsHitTesting(false)
@@ -272,7 +278,7 @@ struct TimeBand: View {
         }
     }
 
-    @ViewBuilder private func selection(scale: CGFloat) -> some View {
+    @ViewBuilder private func selection(scale: TimeBandScale) -> some View {
         if let visible = visibleSelection, let start = time.start, let end = time.end {
             let blockWidth = self.blockWidth(visible, scale: scale)
             let overlap = busy.contains { $0.overlaps(start..<end) }
@@ -286,18 +292,19 @@ struct TimeBand: View {
                     }
                 }
                 .frame(width: blockWidth, height: 28)
-                .offset(x: CGFloat(visible.lowerBound - range.lowerBound) * scale)
+                .offset(x: scale.x(at: visible.lowerBound))
         }
     }
 
-    private func blockWidth(_ visible: Range<Int>, scale: CGFloat) -> CGFloat { max(4, CGFloat(visible.count) * scale) }
+    private func blockWidth(_ visible: Range<Int>, scale: TimeBandScale) -> CGFloat {
+        max(4, scale.x(at: visible.upperBound) - scale.x(at: visible.lowerBound))
+    }
     private func handleWidth(in blockWidth: CGFloat) -> CGFloat { min(9, blockWidth / 3) }
 
-    private func target(at x: CGFloat, width: CGFloat) -> TimeBandGesture {
+    private func target(at x: CGFloat, scale: TimeBandScale) -> TimeBandGesture {
         guard let visible = visibleSelection else { return .empty }
-        let scale = width / CGFloat(range.count)
         let block = blockWidth(visible, scale: scale)
-        let xInBlock = x - CGFloat(visible.lowerBound - range.lowerBound) * scale
+        let xInBlock = x - scale.x(at: visible.lowerBound)
         guard (0..<block).contains(xInBlock) else { return .empty }
         let handle = handleWidth(in: block)
         if time.start == visible.lowerBound, xInBlock < handle { return .leading }
@@ -305,21 +312,20 @@ struct TimeBand: View {
         return .move
     }
 
-    private var axis: some View {
-        HStack(spacing: 4) {
-            panButton(-1)
-            GeometryReader { proxy in
-                ForEach(viewport.hourMarks, id: \.self) { minute in
-                    let x = CGFloat(minute - range.lowerBound) / CGFloat(range.count) * proxy.size.width
-                    Text("\(minute / 60)")
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .position(x: min(max(x, 9), proxy.size.width - 9), y: proxy.size.height / 2)
-                }
+    private func axis(scale: TimeBandScale) -> some View {
+        let labelWidth: CGFloat = 18
+        return ZStack {
+            ForEach(scale.labels(labelWidth: labelWidth, gutter: Self.arrowGap), id: \.minute) { label in
+                Text("\(label.minute / 60)")
+                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: labelWidth)
+                    .position(x: label.x, y: 11)
             }
-            .accessibilityHidden(true)
-            panButton(1)
         }
-        .frame(height: 22)
+        .frame(width: scale.width, height: 22)
+        // The canvas redraws ticks at the new positions without interpolation.
+        .transaction { $0.animation = nil }
+        .accessibilityHidden(true)
     }
 
     private func panButton(_ direction: Int) -> some View {
@@ -351,16 +357,16 @@ struct TimeBand: View {
             .frame(width: handleWidth(in: blockWidth), height: 28)
     }
 
-    private func drag(width: CGFloat) -> some Gesture {
+    private func drag(scale: TimeBandScale) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("time-band"))
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
-                guard width > 0 else { return }
+                guard scale.width > 0 else { return }
                 bandFocused = true
-                var state = windowDrag ?? WindowDrag(target: target(at: value.startLocation.x, width: width), original: time,
-                                                      pressedMinute: minute(at: value.startLocation.x, width: width),
-                                                      viewportStart: viewport.start, originX: value.startLocation.x,
-                                                      width: width, x: value.location.x)
+                let origin = scale.minute(at: min(max(0, value.startLocation.x), scale.width))
+                var state = windowDrag ?? WindowDrag(target: target(at: value.startLocation.x, scale: scale), original: time,
+                                                      pressedMinute: Int(origin.rounded()), originMinute: origin,
+                                                      originX: value.startLocation.x, width: scale.width, x: value.location.x)
                 state.x = value.location.x
                 state.moved = state.moved || abs(value.translation.width) >= 4
                 windowDrag = state
@@ -374,14 +380,10 @@ struct TimeBand: View {
             }
     }
 
-    private func minute(at x: CGFloat, width: CGFloat) -> Int {
-        viewport.start + Int((min(max(x, 0), width) * CGFloat(range.count) / width).rounded())
-    }
-
     private func adjustWindow(_ drag: WindowDrag) {
+        let scale = TimeBandScale(viewport: viewport, width: drag.width)
         let x = min(max(0, drag.x), drag.width)
-        let translation = (x - drag.originX) * CGFloat(range.count) / drag.width
-        let delta = Int(translation.rounded()) + viewport.start - drag.viewportStart
+        let delta = Int((scale.minute(at: x) - drag.originMinute).rounded())
         update(drag.target.applying(to: drag.original, at: drag.pressedMinute, delta: delta))
     }
 
