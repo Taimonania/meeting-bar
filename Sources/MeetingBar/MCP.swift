@@ -8,7 +8,8 @@ enum MCP {
         tool("search_people", "Find organization directory users before inviting them.", ["query": text], ["query"]),
         tool("list_presets", "List your local invite presets and their members.", [:], []),
         tool("create_meeting", "Create a Teams calendar event, send invitations and verify the requested recording settings.",
-             ["title": text, "start": [
+             ["sentence": ["type": "string", "description": "German meeting sentence. Use instead of title, start, duration, attendees and presets."],
+              "title": text, "start": [
                 "type": "string",
                 "description": "ISO 8601 with an offset, or local HH:mm, tomorrow HH:mm or yyyy-MM-dd HH:mm.",
              ], "duration": ["type": "integer", "minimum": 1, "maximum": 1440, "default": 30],
@@ -16,7 +17,7 @@ enum MCP {
               "record_automatically": ["type": "boolean", "default": true, "description": "Automatically start recording and transcription together."],
               "record_video": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
               "record_transcript": ["type": "boolean", "description": "Legacy through v0.1.4. False opts out of automatic capture."],
-             ], ["title", "start"],
+             ], [],
              annotations: ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": false]),
     ]
 

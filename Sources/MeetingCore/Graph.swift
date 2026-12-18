@@ -105,6 +105,36 @@ public struct MeetingService: Sendable {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    public func busyTimes(in week: DateInterval) async throws -> [DateInterval] {
+        let format = ISO8601DateFormatter()
+        var request = GraphRequest(["me", "calendarView"])
+        request.query = [
+            .init(name: "startDateTime", value: format.string(from: week.start)),
+            .init(name: "endDateTime", value: format.string(from: week.end)),
+            .init(name: "$select", value: "start,end,showAs,isCancelled"),
+            .init(name: "$top", value: "100"),
+        ]
+        request.headers = ["Prefer": "outlook.timezone=\"UTC\""]
+        var ranges: [DateInterval] = []
+        var visited = Set<URL>()
+        while true {
+            let page: Page<CalendarBlock> = try await decode(request)
+            for block in page.value where block.showAs != "free" && block.isCancelled != true {
+                guard let start = block.start.date, let end = block.end.date, end > start else {
+                    throw MeetingError.message("Microsoft Graph returned an invalid calendar interval.")
+                }
+                ranges.append(DateInterval(start: start, end: end))
+            }
+            guard let next = page.next else { return ranges }
+            guard next.scheme == "https", next.host == "graph.microsoft.com",
+                  next.path == "/v1.0/me/calendarView", visited.insert(next).inserted,
+                  let query = URLComponents(url: next, resolvingAgainstBaseURL: false)?.queryItems else {
+                throw MeetingError.message("Microsoft Graph returned an invalid calendar page.")
+            }
+            request.query = query
+        }
+    }
+
     public func resolve(_ terms: [String]) async throws -> [Person] {
         var people: [Person] = []
         for term in terms {
@@ -244,6 +274,13 @@ private struct DirectoryUser: Decodable {
               !address.localizedCaseInsensitiveContains("#EXT#") else { return nil }
         return Person(name: displayName ?? address, email: address)
     }
+}
+
+private struct CalendarBlock: Decodable {
+    let start: GraphTime
+    let end: GraphTime
+    let showAs: String?
+    let isCancelled: Bool?
 }
 
 private struct Event: Decodable {

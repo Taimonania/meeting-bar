@@ -7,9 +7,12 @@ Meeting Bar is a macOS 14+ menu bar app for Microsoft 365 organizations. It crea
 1. Download the Meeting Bar ZIP from [GitHub Releases](https://github.com/Taimonania/meeting-bar/releases/latest) and open it.
 2. Drag **Meeting Bar.app** to **Applications** and open it.
 3. Click the video icon in the menu bar and choose **Sign in with Microsoft**. Use your Microsoft 365 work or school account. If Microsoft asks for administrator approval, see the consent section below.
-4. Save groups under **Invite presets**. In **New meeting**, use **Add preset** or search for individual attendees. Remove entries with ×. In the people field, press Return to add the first match or a typed email. Press Delete with an empty field to remove the last chip.
+4. Type a meeting in the Satzzeile, for example `Sprint Review morgen 13:30 mit AGS Alle ohne Jonas, 45 min`. You can edit the invitation card and send with **⌘↩**.
+5. Open **Einladungsvorlagen** from the gear menu to save groups. Search for people and groups in the card. Expand a group pill to exclude or restore members for this meeting.
 
-In **New meeting**, **Automatisch aufzeichnen & transkribieren** is checked by default. Teams starts transcription with recording when your organization's policy allows it. Either setting leaves manual recording and transcription enabled at the meeting level.
+The red **WIRD AUFGEZEICHNET** stamp toggles automatic recording and transcription. Teams starts transcription with recording when your organization's policy allows it. Either setting leaves manual recording and transcription enabled at the meeting level.
+
+Free-form sentences use Apple Intelligence on supported Macs with macOS 26 or later. When the on-device model is unavailable, the sentence field understands common German dates, times, durations, and `mit` or `ohne` lists. The card works on all supported Macs.
 
 ## CLI and MCP
 
@@ -20,12 +23,15 @@ meeting_bar="/Applications/Meeting Bar.app/Contents/MacOS/MeetingBar"
 "$meeting_bar" search Michael
 "$meeting_bar" presets
 "$meeting_bar" create --title "AGS sync" --start "tomorrow 13:30" --duration 30 --preset "AGS Team"
+"$meeting_bar" create --sentence "AGS Sync morgen 13:30 mit AGS Team, 30 min"
 "$meeting_bar" create --title "No automatic capture" --start "tomorrow 14:30" --record-automatically false
 ```
 
 A plain time such as `13:30` means today in the Mac's time zone. Specify a date or `tomorrow` for later days. The create command accepts repeatable `--attendee` and `--preset` options. Use an email address when a directory name is ambiguous. Creation sends invitations to the resolved attendees. If Graph cannot verify the recording settings after it creates the calendar event, the command returns the event ID. Avoid repeating the create command because the calendar event already exists.
 
-The CLI uses `--record-automatically true|false` and MCP `create_meeting` uses the Boolean `record_automatically`. The default is `true`. For v0.1.4, the legacy CLI flags `--record-video` and `--record-transcript` and MCP parameters `record_video` and `record_transcript` are still accepted. When the new option is omitted, either legacy `false` value opts out of automatic capture.
+Use CLI `--sentence` or MCP `sentence` to submit the same German sentence as the popover. Choose the sentence or the structured title, start, duration, attendee, and preset fields. You can pass the recording option with either form.
+
+The CLI uses `--record-automatically true|false` and MCP `create_meeting` uses the Boolean `record_automatically`. The default is `true`. The legacy CLI flags `--record-video` and `--record-transcript` and MCP parameters `record_video` and `record_transcript` are still accepted. When the new option is omitted, either legacy `false` value opts out of automatic capture.
 
 For an MCP client with a local stdio server configuration:
 

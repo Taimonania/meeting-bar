@@ -249,6 +249,10 @@ private func recoversOnlyUnambiguousAccountsUnlessSignedOut() throws {
 @main
 struct MeetingCoreChecks {
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--on-device-smoke"]) {
+            try await onDeviceSmoke()
+            return
+        }
         try recoversOnlyUnambiguousAccountsUnlessSignedOut()
         try parsesLocalTimeAndRejectsMissingHour()
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
@@ -260,7 +264,9 @@ struct MeetingCoreChecks {
         try await searchesDirectoryUsingEscapedPrefixFilters()
         try persistsPresetEditsAndDeletesForTheSameAccount()
         try await mapsRecordingModesAndChecksGraphReadBack()
-        print("Eleven Meeting Core checks passed.")
+        try await calendarViewReadsBusyBlocksAcrossPages()
+        let count = try await sentenceChecks()
+        print("12 Meeting Core checks and \(count) sentence cases passed.")
     }
 }
 
@@ -282,4 +288,20 @@ private func expectMeetingError(_ work: () throws -> Any, line: Int = #line) thr
     do { _ = try work() }
     catch is MeetingError { return }
     throw TestFailure("Expected a MeetingError at line \(line).")
+}
+
+
+private func calendarViewReadsBusyBlocksAcrossPages() async throws {
+    let fake = FakeGraph([
+        #"{"value":[{"start":{"dateTime":"2026-12-18T10:00:00.0000000","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T10:30:00","timeZone":"UTC"},"showAs":"busy"},{"start":{"dateTime":"2026-12-18T11:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T11:30:00","timeZone":"UTC"},"showAs":"free"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/calendarView?%24skiptoken=abc%2Bdef"}"#,
+        #"{"value":[{"start":{"dateTime":"2026-12-18T12:00:00","timeZone":"UTC"},"end":{"dateTime":"2026-12-18T12:30:00","timeZone":"UTC"},"isCancelled":true}]}"#,
+    ])
+    let service = MeetingService(send: { try await fake.send($0) })
+    let start = try required(ISO8601DateFormatter().date(from: "2026-12-14T00:00:00Z"))
+    let intervals = try await service.busyTimes(in: DateInterval(start: start, duration: 7 * 86400))
+    try expect(intervals.count == 1 && intervals.first?.duration == 1800)
+    let requests = await fake.requests
+    try expect(requests.map(\.path) == [["me", "calendarView"], ["me", "calendarView"]])
+    try expect(requests[0].query.first?.value == "2026-12-14T00:00:00Z")
+    try expect(requests[1].query.first?.value == "abc+def")
 }

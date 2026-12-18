@@ -122,7 +122,7 @@ verify() {
 }
 
 press() {
-    bridge_run action AXPress --pid "$pid" --on "$1" --foreground >> "$output/ax.log"
+    bridge_run action AXPress --pid "$pid" --on "$1" >> "$output/ax.log"
 }
 
 set_value() {
@@ -142,17 +142,37 @@ if $ax_available; then
     start_app
     cp "$capture_path" "$output/01-new-meeting.png"
     verify --on meeting.title --exists
+    verify --on meeting.sentence --exists
+    verify --on meeting.week --exists
+    verify --on week.day.0 --exists
+    verify --on meeting.time-band --exists
+    verify --on meeting.record-automatically --exists
+    set_value meeting.sentence 'UI fixture meeting morgen 13:30'
+    verify --on meeting.title --value-equals 'UI fixture meeting'
+    set_value attendees.search 'AGS Alle'
+    verify --on 'attendees.result.preset.ags alle' --exists
+    press 'attendees.result.preset.ags alle'
+    press 'attendees.expand.ags alle'
+    verify --on 'attendees.member.ags alle.jonas@example.invalid' --exists
+    press 'attendees.member.ags alle.jonas@example.invalid'
+    verify --on meeting.sentence --value-equals 'UI fixture meeting morgen 13:30 mit AGS Alle ohne Jonas Keller, 30 min'
+    press 'attendees.member.ags alle.jonas@example.invalid'
+    capture 02-preset-members
+    press 'attendees.remove.preset.ags alle'
     set_value attendees.search Anna
     verify --on attendees.result.anna@example.invalid --exists
     press attendees.result.anna@example.invalid
     verify --on attendees.remove.person.anna@example.invalid --exists
     capture 02-attendee-chip
-    set_value meeting.title 'UI fixture meeting'
+    press meeting.record-automatically
+    press week.next
+    press week.previous
     verify --on meeting.create --enabled
     press meeting.create
     verify --on meeting.join --exists
     capture 03-created-meeting
 
+    press settings.open
     press navigation.invite-presets
     verify --on presets.saved --exists
     set_value presets.name 'UI fixture preset'
@@ -165,6 +185,8 @@ if $ax_available; then
     capture 04-saved-preset
     press presets.delete
     verify --on presets.name --value-equals ''
+    press navigation.new-meeting
+    verify --on meeting.sentence --exists
 
     start_app --ui-test-signed-out
     cp "$capture_path" "$output/05-signed-out.png"
@@ -175,6 +197,7 @@ if $ax_available; then
     result='Peekaboo Accessibility flows and app-rendered screenshots passed.'
 else
     snapshot 01-new-meeting
+    snapshot 02-preset-members --ui-test-filled
     snapshot 04-invite-presets --ui-test-page invite-presets
     snapshot 05-signed-out --ui-test-signed-out
     result='App-rendered screenshots only. Peekaboo Bridge Accessibility was unavailable.'
