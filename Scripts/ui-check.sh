@@ -86,7 +86,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "Building an ad-hoc fixture app on $(hostname)."
+echo "Building an ad-hoc fixture app."
 env -u DEVELOPER_ID_APPLICATION -u MACOS_PROVISIONING_PROFILE -u SPARKLE_FEED_URL -u SPARKLE_PUBLIC_KEY \
     MEETING_CREATOR_UI_FIXTURE_BUILD=1 CONFIGURATION=debug UNIVERSAL=0 MEETING_CREATOR_APP_OUTPUT="$app" \
     ./Scripts/build-app.sh > "$output/build.log" 2>&1 || { cat "$output/build.log" >&2; exit 1; }
