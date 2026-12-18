@@ -243,3 +243,77 @@ struct TimeBand: View {
 
     private func snap(_ value: CGFloat) -> Int { Int((value / 15).rounded()) * 15 }
 }
+
+
+struct InvitationActionButton: View {
+    let label: String
+    let shortcut: KeyEquivalent
+    let hint: String
+    let unavailable: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if !unavailable { Spacer(minLength: 0) }
+                Text(label).fontWeight(.semibold)
+                Spacer(minLength: 0)
+                Text(hint).font(.caption.monospaced())
+                    .opacity(0.78)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
+        .modifier(InvitationActionStyle(unavailable: unavailable))
+        .keyboardShortcut(shortcut, modifiers: .command)
+        .disabled(unavailable)
+    }
+}
+
+private struct InvitationActionStyle: ViewModifier {
+    let unavailable: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if unavailable {
+            content.buttonStyle(UnavailableSendStyle())
+        } else if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 9))
+                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
+                .foregroundStyle(.white)
+        } else {
+            content.buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 9))
+                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+private struct UnavailableSendStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.secondary)
+            .background {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.22))
+            }
+    }
+}
+
+
+struct InviteAvatars: View {
+    let people: [Person]
+
+    var body: some View {
+        HStack(spacing: -3) {
+            ForEach(people.prefix(3)) { person in
+                Text(person.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
+                    .font(.system(size: 8, weight: .bold))
+                    .frame(width: 19, height: 19)
+                    .background(Color.accentColor.opacity(0.24), in: Circle())
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}

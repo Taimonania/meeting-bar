@@ -1,7 +1,21 @@
 import AppKit
 import MeetingCore
 
+enum PresetFixture: String {
+    case empty, expanded, many, conflict
+
+    var openPreset: String? {
+        switch self {
+        case .empty: nil
+        case .expanded: "AGS Alle"
+        case .many: "Alle Standorte"
+        case .conflict: "Studio team"
+        }
+    }
+}
+
 struct UITestOptions {
+    var presetFixture: PresetFixture?
     var filled = false
     var signedOut = false
     var showPresets = false
@@ -22,6 +36,12 @@ struct UITestOptions {
                 case "invite-presets": showPresets = true
                 default: throw MeetingError.message("Choose new-meeting or invite-presets for --ui-test-page.")
                 }
+            case "--ui-test-presets":
+                guard let value = arguments.popFirst(), let fixture = PresetFixture(rawValue: value) else {
+                    throw MeetingError.message("Choose empty, expanded, many, or conflict for --ui-test-presets.")
+                }
+                presetFixture = fixture
+                showPresets = true
             case "--ui-test-snapshot-only":
                 snapshotOnly = true
             case "--screenshot":
@@ -70,6 +90,7 @@ struct UITestFixture {
     let directory: URL
     let session: Session
     let filled: Bool
+    let presetFixture: PresetFixture?
 
     static func busyTimes(in week: DateInterval) -> [DateInterval] {
         let calendar = MeetingSentence().calendar
@@ -84,16 +105,28 @@ struct UITestFixture {
         }
     }
 
-    init(filled: Bool) throws {
+    init(filled: Bool, presetFixture: PresetFixture?) throws {
         self.filled = filled
+        self.presetFixture = presetFixture
         directory = FileManager.default.temporaryDirectory.appending(path: "meeting-bar-ui-\(UUID())")
         let store = LocalStore(account: "ui-fixture", base: directory)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
-            try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.group))
-            try store.savePreset(Preset(name: "Studio team", people: Array(FixtureGraph.people.prefix(2))))
-            try store.savePreset(Preset(name: "Project leads", people: Array(FixtureGraph.people.suffix(2))))
+            if presetFixture != .empty {
+                try store.savePreset(Preset(name: "AGS Alle", people: FixtureGraph.group))
+                try store.savePreset(Preset(name: "Studio team", people: Array(FixtureGraph.people.prefix(2))))
+                try store.savePreset(Preset(name: "Project leads", people: Array(FixtureGraph.people.suffix(2))))
+            }
+            if presetFixture == .many {
+                let more = [
+                    Person(name: "Lea Wagner", email: "lea.wagner@example.invalid"),
+                    Person(name: "Mehmet Yilmaz", email: "mehmet@example.invalid"),
+                    Person(name: "Sofia Rossi", email: "sofia@example.invalid"),
+                    Person(name: "Paul Neumann", email: "paul@example.invalid"),
+                ]
+                try store.savePreset(Preset(name: "Alle Standorte", people: FixtureGraph.group + FixtureGraph.people + more))
+            }
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error

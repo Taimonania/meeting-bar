@@ -94,6 +94,39 @@ private func searchesDirectoryUsingEscapedPrefixFilters() async throws {
         "startswith(displayName,'O''Ne') or startswith(givenName,'O''Ne') or startswith(surname,'O''Ne') or startswith(mail,'O''Ne') or startswith(userPrincipalName,'O''Ne')")
 }
 
+private func rejectsPresetNameCollisionsWithoutOverwriting() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let store = LocalStore(account: "presets", base: base)
+    let alice = Person(name: "Alice", email: "alice@example.org")
+    let bob = Person(name: "Bob", email: "bob@example.org")
+    let first = try Preset(name: "Kernteam", people: [alice])
+    let second = try Preset(name: "Studio", people: [bob])
+    try store.savePreset(first)
+    try store.savePreset(second)
+
+    let duplicate = try Preset(name: "  KERNTEAM ", people: [bob])
+    for id in [nil, second.id] {
+        do {
+            try store.savePreset(duplicate, replacing: id)
+            throw TestFailure("Preset collision should have failed")
+        } catch let error as MeetingError {
+            try expect(error.errorDescription == "„KERNTEAM“ gibt es schon")
+        }
+        let stored = try store.presets()
+        try expect(stored.map(\.name) == [first.name, second.name])
+        try expect(stored.flatMap(\.people) == [alice, bob])
+    }
+
+    try store.savePreset(duplicate, replacing: first.id)
+    try expect(try store.presets().map(\.name) == [duplicate.name, second.name])
+    let renamed = try Preset(name: "Kundenrunde", people: [bob])
+    try store.savePreset(renamed, replacing: first.id)
+    let stored = try store.presets()
+    try expect(stored.map(\.name) == [renamed.name, second.name])
+    try expect(stored.flatMap(\.people) == [bob, bob])
+}
+
 private func persistsPresetEditsAndDeletesForTheSameAccount() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
@@ -263,10 +296,11 @@ struct MeetingCoreChecks {
         try await retriesRecordingWithoutPostingAnotherEvent()
         try await searchesDirectoryUsingEscapedPrefixFilters()
         try persistsPresetEditsAndDeletesForTheSameAccount()
+        try rejectsPresetNameCollisionsWithoutOverwriting()
         try await mapsRecordingModesAndChecksGraphReadBack()
         try await calendarViewReadsBusyBlocksAcrossPages()
         let count = try await sentenceChecks()
-        print("12 Meeting Core checks and \(count) sentence cases passed.")
+        print("13 Meeting Core checks and \(count) sentence cases passed.")
     }
 }
 

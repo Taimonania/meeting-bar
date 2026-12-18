@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 public struct LocalStore: Sendable {
@@ -16,14 +17,38 @@ public struct LocalStore: Sendable {
     }
 
     public func savePreset(_ preset: Preset, replacing id: String? = nil) throws {
-        var values = try presets()
-        values.removeAll { $0.id == preset.id || $0.id == id }
-        values.append(preset)
-        try save(values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, as: "presets")
+        try withPresetLock {
+            var values = try presets()
+            if let conflict = Preset.nameConflict(preset.name, replacing: id, in: values) {
+                throw MeetingError.message(conflict)
+            }
+            if let id {
+                guard let original = values.firstIndex(where: { $0.id == id }) else {
+                    throw MeetingError.message("Die Vorlage wurde inzwischen gelöscht oder umbenannt.")
+                }
+                values.remove(at: original)
+            }
+            values.append(preset)
+            try save(values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, as: "presets")
+        }
     }
 
     public func deletePreset(_ id: String) throws {
-        try save(presets().filter { $0.id != id }, as: "presets")
+        try withPresetLock {
+            try save(presets().filter { $0.id != id }, as: "presets")
+        }
+    }
+
+    private func withPresetLock(_ update: () throws -> Void) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lock = directory.appending(path: "presets.lock")
+        let descriptor = open(lock.path, O_CREAT | O_WRONLY, 0o600)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(descriptor) }
+        // Keep the lock on a separate inode when the JSON file is atomically replaced.
+        guard flock(descriptor, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        try update()
     }
 
     public static func removeLegacyDismissals(base: URL? = nil) throws {
@@ -61,8 +86,6 @@ public struct LocalStore: Sendable {
     }
 
     private func save<T: Encodable>(_ value: T, as name: String) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(value).write(to: url(name), options: .atomic)
     }
 

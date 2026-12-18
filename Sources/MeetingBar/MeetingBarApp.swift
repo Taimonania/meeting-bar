@@ -25,7 +25,8 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     static func main(testOptions: UITestOptions) throws {
-        let delegate = MeetingBarApp(testOptions: testOptions, fixture: try UITestFixture(filled: testOptions.filled))
+        let fixture = try UITestFixture(filled: testOptions.filled, presetFixture: testOptions.presetFixture)
+        let delegate = MeetingBarApp(testOptions: testOptions, fixture: fixture)
         run(delegate)
     }
 
@@ -214,6 +215,7 @@ private struct MenuPanel: View {
                         .opacity(showPresets ? 0 : 1)
                         .allowsHitTesting(!showPresets)
                         .accessibilityHidden(showPresets)
+                        .disabled(showPresets)
                     if showPresets {
                         PresetsPanel(model: model)
                     }
@@ -237,81 +239,5 @@ private struct MenuPanel: View {
         .onChange(of: model.accountGeneration) {
             if model.username == nil { showPresets = false }
         }
-    }
-}
-
-private struct PresetsPanel: View {
-    let model: MenuModel
-    @State private var editing: Preset?
-    @State private var name = ""
-    @State private var selection = PeopleSelection()
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Saved presets", selection: Binding(
-                get: { editing?.id },
-                set: { id in
-                    if let preset = model.presets.first(where: { $0.id == id }) {
-                        load(preset)
-                    } else {
-                        reset()
-                    }
-                }
-            )) {
-                Text("New preset").tag(nil as String?)
-                    .accessibilityIdentifier("presets.new")
-                ForEach(model.presets) { preset in
-                    Text(preset.name).tag(Optional(preset.id))
-                        .accessibilityIdentifier("presets.edit.\(preset.id)")
-                }
-            }
-            .accessibilityIdentifier("presets.saved")
-            .disabled(model.busy || model.presets.isEmpty)
-            TextField("Name der Vorlage", text: $name)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("presets.name")
-            PeoplePicker(model: model, selection: $selection, accessibilityScope: "presets.people")
-                .id(editing?.id)
-            HStack {
-                Button(editing == nil ? "Save preset" : "Save changes") {
-                    do {
-                        let preset = try Preset(name: name, people: selection.people)
-                        error = nil
-                        Task {
-                            await model.savePreset(preset, replacing: editing?.id)
-                            if model.notice == nil { load(preset) }
-                        }
-                    } catch { self.error = error.localizedDescription }
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("presets.save")
-                if let editing {
-                    Button("Delete preset", role: .destructive) {
-                        Task {
-                            await model.deletePreset(editing)
-                            if model.notice == nil { reset() }
-                        }
-                    }
-                    .accessibilityIdentifier("presets.delete")
-                }
-            }
-            .disabled(model.busy)
-            if let error { Text(error).font(.callout) }
-        }
-    }
-
-    private func load(_ preset: Preset) {
-        editing = preset
-        name = preset.name
-        selection = PeopleSelection(preset.people)
-        error = nil
-    }
-
-    private func reset() {
-        editing = nil
-        name = ""
-        selection = PeopleSelection()
-        error = nil
     }
 }
