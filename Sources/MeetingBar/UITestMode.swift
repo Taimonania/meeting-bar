@@ -175,7 +175,11 @@ struct UITestOptions {
                                                isARepeat: false, keyCode: key) else {
                 throw MeetingError.message("Could not construct an edit-menu key event.")
             }
-            NSApp.sendEvent(event)
+            if characters == "\r" {
+                NSApp.sendEvent(event)
+            } else if NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
+                window.sendEvent(event)
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
 
@@ -219,8 +223,18 @@ struct UITestOptions {
                 }
             }
             // Exercise the real key equivalents without touching the user's general pasteboard.
+            guard let undo = editor.undoManager else {
+                throw MeetingError.message("The field editor has no undo manager for \(identifier).")
+            }
+            // Programmatic typing has no AppKit event group of its own.
+            undo.beginUndoGrouping()
             editor.insertText("X", replacementRange: editor.selectedRange())
+            editor.breakUndoCoalescing()
+            undo.endUndoGrouping()
             try await Task.sleep(for: .milliseconds(50))
+            guard undo.canUndo, editor.string == "X" else {
+                throw MeetingError.message("The fixture edit was not registered for \(identifier).")
+            }
             try await send(6, "z")
             guard editor.string == "Test" else {
                 throw MeetingError.message("Command-Z did not restore the value of \(identifier) (got \(editor.string)).")
