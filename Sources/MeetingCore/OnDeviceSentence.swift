@@ -1,10 +1,10 @@
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
 import FoundationModels
 #endif
 
 public enum OnDeviceSentence {
     public static var availability: String {
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
         if #available(macOS 26, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return "available"
@@ -12,13 +12,17 @@ public enum OnDeviceSentence {
             }
         }
 #endif
+#if MEETING_BAR_UI_FIXTURE_BUILD
+        return "fixture build"
+#else
         return "requires macOS 26"
+#endif
     }
 
     public static var isAvailable: Bool { availability == "available" }
 
     public static func extract(_ input: String, context: MeetingSentence, presets: [Preset]) async throws -> SentenceFields {
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
         if #available(macOS 26, *), SystemLanguageModel.default.isAvailable {
             return try await context.extract(input, presets: presets) { prompt in
                 let session = LanguageModelSession(instructions: "Extract structured calendar details from a German meeting sentence. Never invent details.")
@@ -31,7 +35,7 @@ public enum OnDeviceSentence {
     }
 }
 
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !MEETING_BAR_UI_FIXTURE_BUILD
 @available(macOS 26, *)
 @Generable
 private struct GeneratedSentence {

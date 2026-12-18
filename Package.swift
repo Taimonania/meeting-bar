@@ -1,6 +1,8 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+let fixtureBuild = Context.environment["MEETING_BAR_UI_FIXTURE_BUILD"] == "1"
+
 let package = Package(
     name: "MeetingBar",
     platforms: [.macOS(.v14)],
@@ -10,7 +12,7 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6"),
     ],
     targets: [
-        .target(name: "MeetingCore"),
+        .target(name: "MeetingCore", swiftSettings: fixtureBuild ? [.define("MEETING_BAR_UI_FIXTURE_BUILD")] : []),
         .executableTarget(name: "MeetingBar", dependencies: [
             "MeetingCore", .product(name: "MSAL", package: "microsoft-authentication-library-for-objc"),
             .product(name: "Sparkle", package: "Sparkle"),
