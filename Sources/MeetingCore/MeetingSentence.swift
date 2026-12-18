@@ -83,6 +83,8 @@ public struct MeetingSentence: Sendable {
             let minute = Int(match.2 ?? "0") ?? -1
             fields.time = String(format: "%02d:%02d", hour, minute)
             schedule.replaceSubrange(match.range, with: " ")
+        } else if schedule.contains(/(?i)\bum\s+(?:halb|viertel|dreiviertel)\b/) {
+            throw UnsupportedSentenceSyntax()
         }
         let dayPattern = try Regex("(?i)(?:^|\\s)(" + Self.dayPattern + ")(?=\\s|,|$)")
         if let match = schedule.firstMatch(of: dayPattern), let token = match.output[1].substring {
@@ -313,4 +315,9 @@ public struct SentenceResolution: Sendable {
         if recording == false { sentence += ", Aufzeichnung aus" }
         return sentence
     }
+}
+
+
+public struct UnsupportedSentenceSyntax: LocalizedError {
+    public var errorDescription: String? { "Uhrzeit als HH:mm eingeben oder im Zeitband wählen." }
 }

@@ -64,27 +64,25 @@ struct PeoplePicker: View {
             }
             if let searchStatus { Text(searchStatus).font(.caption) }
             if (matchedTerm == term && !matches.isEmpty) || !matchingPresets(term).isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading) {
-                        ForEach(matchingPresets(term)) { preset in
-                            Button { add(.preset(preset)) } label: {
-                                Label(preset.name, systemImage: "person.2")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("\(accessibilityScope).result.preset.\(preset.id)")
+                VStack(alignment: .leading) {
+                    ForEach(matchingPresets(term)) { preset in
+                        Button { add(.preset(preset)) } label: {
+                            Label(preset.name, systemImage: "person.2")
                         }
-                        ForEach(matchedTerm == term ? matches : []) { person in
-                            Button { add(.person(person)) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(person.name)
-                                    Text(person.email).font(.caption).foregroundStyle(.secondary)
-                                }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("\(accessibilityScope).result.preset.\(preset.id)")
+                    }
+                    ForEach(matchedTerm == term ? matches : []) { person in
+                        Button { add(.person(person)) } label: {
+                            VStack(alignment: .leading) {
+                                Text(person.name)
+                                Text(person.email).font(.caption).foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("\(accessibilityScope).result.\(person.id)")
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxHeight: 115)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("\(accessibilityScope).result.\(person.id)")
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .onAppear { expanded.formUnion(initiallyExpanded) }

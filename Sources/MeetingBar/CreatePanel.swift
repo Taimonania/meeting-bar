@@ -8,11 +8,13 @@ struct CreatePanel: View {
     let model: MenuModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Focus?
+    @State private var titleWidth: CGFloat = 285
     @State private var draft: SentenceResolution
     @State private var sentence: String
     @State private var input: String?
     @State private var parsing = false
     @State private var error: String?
+    @State private var fallbackFailed = false
     @State private var calendarError = false
     @State private var busyTimes: [DateInterval] = []
     @State private var weekDay: Date
@@ -50,39 +52,34 @@ struct CreatePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             sentenceField
-            ScrollView {
-                VStack(alignment: .leading, spacing: 11) {
-                    card
-                    if let error {
-                        Text(error).font(.caption).foregroundStyle(.orange)
-                            .accessibilityIdentifier("sentence.error")
-                    }
-                    ForEach(draft.issues) { issue in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(issue.message).font(.callout)
-                                .accessibilityIdentifier("sentence.issue.\(issue.id)")
-                            ForEach(issue.candidates) { person in
-                                Button("\(person.name) · \(person.email)") {
-                                    if issue.exclusion { draft.selection.setExcluded(person, true) }
-                                    else { draft.selection.add(.person(person)) }
-                                    draft.issues.removeAll { $0.id == issue.id }
-                                    rewrite()
-                                }
-                                .accessibilityIdentifier("sentence.choose.\(issue.id).\(person.id)")
-                            }
-                        }
-                    }
-                    if !draft.issues.isEmpty {
-                        Button("Offene Namen verwerfen") {
-                            draft.issues = []
+            card
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.orange)
+                    .accessibilityIdentifier("sentence.error")
+            }
+            ForEach(draft.issues) { issue in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(issue.message).font(.callout)
+                        .accessibilityIdentifier("sentence.issue.\(issue.id)")
+                    ForEach(issue.candidates) { person in
+                        Button("\(person.name) · \(person.email)") {
+                            if issue.exclusion { draft.selection.setExcluded(person, true) }
+                            else { draft.selection.add(.person(person)) }
+                            draft.issues.removeAll { $0.id == issue.id }
                             rewrite()
                         }
-                        .accessibilityIdentifier("sentence.discard-issues")
+                        .accessibilityIdentifier("sentence.choose.\(issue.id).\(person.id)")
                     }
-                    result
                 }
-                .padding(.bottom, 2)
             }
+            if !draft.issues.isEmpty {
+                Button("Offene Namen verwerfen") {
+                    draft.issues = []
+                    rewrite()
+                }
+                .accessibilityIdentifier("sentence.discard-issues")
+            }
+            result
             sendButton
         }
         .defaultFocus($focus, .sentence)
@@ -102,6 +99,7 @@ struct CreatePanel: View {
                     set: {
                         sentence = $0
                         error = nil
+                        fallbackFailed = false
                         parsing = true
                         input = $0
                     }
@@ -117,7 +115,7 @@ struct CreatePanel: View {
             }
             .padding(10)
             .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-            if !model.useOnDeviceModel {
+            if fallbackFailed {
                 Text("Freie Eingabe braucht Apple Intelligence.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .accessibilityIdentifier("sentence.fallback")
@@ -131,9 +129,12 @@ struct CreatePanel: View {
                 TextField("Titel", text: Binding(get: { draft.title }, set: {
                     draft.title = $0
                     rewrite()
-                }))
-                .font(.system(size: 23, weight: .semibold))
+                }), axis: .vertical)
+                .font(.system(size: titleSize, weight: .semibold))
+                .lineLimit(1...2)
                 .textFieldStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
                 .accessibilityIdentifier("meeting.title")
                 Toggle(isOn: Binding(get: { draft.recording != false }, set: {
                     draft.recording = $0
@@ -143,6 +144,7 @@ struct CreatePanel: View {
                         .font(.system(size: 9, weight: .heavy, design: .monospaced))
                         .multilineTextAlignment(.center)
                 }
+                .fixedSize(horizontal: true, vertical: true)
                 .toggleStyle(RecordingStamp())
                 .accessibilityLabel("Automatisch aufzeichnen und transkribieren")
                 .accessibilityIdentifier("meeting.record-automatically")
@@ -208,22 +210,37 @@ struct CreatePanel: View {
         }
     }
 
+    private var titleSize: CGFloat {
+        let title = draft.title as NSString
+        let bounds = CGSize(width: max(1, titleWidth - 8), height: CGFloat.greatestFiniteMagnitude)
+        for size in stride(from: CGFloat(23), through: 11, by: -1) {
+            let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+            let height = title.boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                            attributes: [.font: font]).height
+            if height <= 2 * ceil(font.ascender - font.descender + font.leading) { return size }
+        }
+        return 10
+    }
+
     private var sendButton: some View {
-        let missing = missingRequirement
+        let unavailable = missingRequirement ?? (model.busy ? "Wird gesendet …" : nil)
         return Button(action: send) {
-            HStack {
-                Spacer()
-                Text(missing ?? (model.busy ? "Wird gesendet …" : sendLabel))
-                Spacer()
+            HStack(spacing: 8) {
+                if unavailable == nil { Spacer(minLength: 0) }
+                Text(unavailable ?? sendLabel)
+                    .fontWeight(.semibold)
+                Spacer(minLength: 0)
                 Text("⌘↩").font(.caption.monospaced())
+                    .opacity(0.78)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
         }
-        .modifier(SendButtonStyle())
+        .modifier(SendButtonStyle(unavailable: unavailable != nil))
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityIdentifier("meeting.create")
-        .disabled(missing != nil || model.busy)
+        .disabled(unavailable != nil)
     }
 
     private var sendLabel: String {
@@ -284,7 +301,7 @@ struct CreatePanel: View {
 
     private var summary: String {
         let date = inviteDate(draft.day, "EE dd. MMM", calendar: calendar)
-        guard let minutes = draft.minutes else { return "\(date) · Uhrzeit wählen" }
+        guard let minutes = draft.minutes else { return "\(date) · Beginn wählen oder Zeitfenster ziehen" }
         let end = minutes + draft.duration
         return "\(date), \(MeetingSentence.clock(minutes))–\(MeetingSentence.clock(end))\(end >= 1440 ? " +1 Tag" : "") · \(draft.duration) min"
     }
@@ -312,10 +329,12 @@ struct CreatePanel: View {
         input = nil
         parsing = false
         error = nil
+        fallbackFailed = false
         sentence = draft.sentence(using: context)
     }
 
     private func chooseDay(_ day: Date) {
+        guard day >= calendar.startOfDay(for: context.now) else { return }
         draft.day = day
         weekDay = day
         rewrite()
@@ -326,11 +345,13 @@ struct CreatePanel: View {
     }
 
     private func moveWeek(_ count: Int) {
-        if let day = calendar.date(byAdding: .day, value: count * 7, to: weekDay) {
-            let weekday = calendar.component(.weekday, from: draft.day)
-            let target = calendar.dateInterval(of: .weekOfYear, for: day)?.start ?? day
-            chooseDay(calendar.date(byAdding: .day, value: (weekday + 5) % 7, to: target) ?? target)
-        }
+        let today = calendar.startOfDay(for: context.now)
+        guard let day = calendar.date(byAdding: .day, value: count * 7, to: weekDay),
+              let target = calendar.dateInterval(of: .weekOfYear, for: day),
+              target.end > today else { return }
+        let weekday = calendar.component(.weekday, from: draft.day)
+        let candidate = calendar.date(byAdding: .day, value: (weekday + 5) % 7, to: target.start) ?? target.start
+        chooseDay(max(today, candidate))
     }
 
     private func updateTime(_ minutes: Int, _ duration: Int) {
@@ -379,6 +400,7 @@ struct CreatePanel: View {
         } catch {
             if !Task.isCancelled, self.input == input {
                 self.error = error.localizedDescription
+                fallbackFailed = error is UnsupportedSentenceSyntax
                 parsing = false
             }
         }
@@ -433,8 +455,31 @@ private struct RecordingStamp: ToggleStyle {
 }
 
 private struct SendButtonStyle: ViewModifier {
+    let unavailable: Bool
+
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26, *) { content.buttonStyle(.glassProminent) }
-        else { content.buttonStyle(.borderedProminent) }
+        if unavailable {
+            content.buttonStyle(UnavailableSendStyle())
+        } else if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 9))
+                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
+                .foregroundStyle(.white)
+        } else {
+            content.buttonStyle(.borderedProminent)
+                .buttonBorderShape(.roundedRectangle(radius: 9))
+                .tint(Color(red: 0.13, green: 0.17, blue: 0.25))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+private struct UnavailableSendStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.secondary)
+            .background {
+                RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.22))
+            }
     }
 }
