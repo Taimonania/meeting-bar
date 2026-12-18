@@ -53,9 +53,9 @@ mkdir -p "$publish"
 primary=$(mktemp -d "$output/primary.XXXXXX")
 ditto -c -k --keepParent "$app" "$primary/MeetingCreator-$version.zip"
 "$tools/generate_appcast" --account "$account" --maximum-deltas 0 \
-    --download-url-prefix "${RELEASE_URL_PREFIX%/}/" "$primary"
+    -o "$primary/meetingcreator-appcast.xml" --download-url-prefix "${RELEASE_URL_PREFIX%/}/" "$primary"
 mv "$primary/MeetingCreator-$version.zip" "$publish/"
-mv "$primary/appcast.xml" "$publish/meetingcreator-appcast.xml"
+mv "$primary/meetingcreator-appcast.xml" "$publish/"
 rmdir "$primary"
 
 # Legacy clients find the update by its old bundle filename. Their feed stays on the migration release.
@@ -65,7 +65,7 @@ if [[ "$version" == "$legacy_version" ]]; then
     mkdir -p "$migration/updates"
     ditto -c -k --keepParent "$migration/Meeting Bar.app" "$migration/updates/MeetingCreator-Migration-$version.zip"
     "$tools/generate_appcast" --account "$account" --maximum-deltas 0 \
-        --download-url-prefix "${RELEASE_URL_PREFIX%/}/" "$migration/updates"
+        -o "$migration/updates/appcast.xml" --download-url-prefix "${RELEASE_URL_PREFIX%/}/" "$migration/updates"
     mv "$migration/updates/MeetingCreator-Migration-$version.zip" "$publish/"
     mv "$migration/updates/appcast.xml" "$publish/appcast.xml"
     /usr/bin/find "$migration" -depth -delete
