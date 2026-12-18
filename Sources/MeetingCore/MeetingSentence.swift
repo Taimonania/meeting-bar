@@ -329,7 +329,7 @@ public struct SentenceResolution: Sendable {
             ? term : String(reflecting: term)
     }
 
-    public func sentence(using context: MeetingSentence) -> String {
+    public func sentence(using context: MeetingSentence, recordingDefault: Bool = true) -> String {
         var fields: [String] = []
         if !title.isEmpty {
             let plainTitle = (try? context.fallback(title))?.title == title && !title.hasPrefix("\"")
@@ -355,6 +355,7 @@ public struct SentenceResolution: Sendable {
         if !names.isEmpty { fields.append("ohne " + names.joined(separator: ", ")) }
         var sentence = fields.joined(separator: " ") + ", \(duration) min"
         if recording == false { sentence += ", Aufzeichnung aus" }
+        if recording == true && !recordingDefault { sentence += ", Aufzeichnung an" }
         return sentence
     }
 }

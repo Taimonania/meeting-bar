@@ -25,6 +25,8 @@ struct UITestOptions {
     var filled = false
     var signedOut = false
     var showPresets = false
+    var settingsTab: SettingsTab?
+    var confirmSignOut = false
     var snapshotOnly = false
     var verifyTimeTabs = false
     var verifyEditShortcuts = false
@@ -50,6 +52,14 @@ struct UITestOptions {
                 verifyEditShortcuts = true
                 filled = true
                 timeFixture = .normal
+            case "--ui-test-settings":
+                guard let value = arguments.popFirst(), let tab = SettingsTab(rawValue: value) else {
+                    throw MeetingError.message("Choose recognition, meetings, updates, mcp, or app for --ui-test-settings.")
+                }
+                settingsTab = tab
+            case "--ui-test-sign-out-confirmation":
+                settingsTab = .meetings
+                confirmSignOut = true
             case "--ui-test-filled":
                 filled = true
             case "--ui-test-signed-out":

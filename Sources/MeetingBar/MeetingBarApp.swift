@@ -52,7 +52,7 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.mainMenu = Self.editMenu()
         // Own the popover size so it can shrink when the visible SwiftUI content changes.
         updatePopoverHeight(on: NSScreen.main)
-        let panel = MenuPanel(model: model, updater: updater, showPresets: testOptions?.showPresets == true)
+        let panel = MenuPanel(model: model, updater: updater, options: testOptions)
             .frame(width: MenuPanel.width)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
@@ -128,7 +128,9 @@ final class MeetingBarApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     static func editMenu() -> NSMenu {
         let main = NSMenu()
         let application = NSMenuItem()
-        application.submenu = NSMenu()
+        let applicationMenu = NSMenu()
+        applicationMenu.addItem(withTitle: "\(AppIdentity.name) beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.submenu = applicationMenu
         main.addItem(application)
 
         let item = NSMenuItem()
@@ -206,104 +208,114 @@ private final class FixtureWindow: NSPanel {
 }
 
 private struct MenuPanel: View {
+    private enum Page { case meeting, presets, settings }
     static let width: CGFloat = 440
 
     let model: MenuModel
     let updater: SPUStandardUpdaterController?
-    @State private var showPresets: Bool
-    @State private var showRecognition = false
+    @State private var page: Page
+    @State private var tab: SettingsTab
+    @State private var confirmingSignOut: Bool
     @State private var contentHeight: CGFloat?
+    @State private var footerHeight: CGFloat = 58
 
-    init(model: MenuModel, updater: SPUStandardUpdaterController?, showPresets: Bool) {
+    init(model: MenuModel, updater: SPUStandardUpdaterController?, options: UITestOptions?) {
         self.model = model
         self.updater = updater
-        _showPresets = State(initialValue: showPresets)
+        _page = State(initialValue: options?.settingsTab != nil ? .settings : options?.showPresets == true ? .presets : .meeting)
+        _tab = State(initialValue: options?.settingsTab ?? .recognition)
+        _confirmingSignOut = State(initialValue: options?.confirmSignOut == true)
     }
 
     var body: some View {
-        ScrollView {
-            content
-                .frame(width: Self.width)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+        let room = max(1, model.popoverMaxHeight - (page == .settings ? footerHeight : 0))
+        VStack(spacing: 0) {
+            ScrollView {
+                content
+                    .frame(width: Self.width)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(room, contentHeight ?? room))
+            if page == .settings {
+                quitFooter
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(model.popoverMaxHeight, contentHeight ?? model.popoverMaxHeight))
+    }
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            if page != .meeting {
+                Button { navigate(.meeting) } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                        .padding(8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Zurück zu Neues Meeting")
+                .accessibilityIdentifier("navigation.new-meeting")
+            }
+            Text(page == .settings ? "Einstellungen" : page == .presets ? "Einladungsvorlagen" :
+                    model.username == nil ? AppIdentity.name : "Neues Meeting")
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if model.username != nil {
+                Button { navigate(.presets) } label: {
+                    HStack(spacing: 6) {
+                        if let preset = model.presets.first { InviteAvatars(people: preset.people) }
+                        Text("Vorlagen").font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(page == .presets ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.07), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("navigation.invite-presets")
+            }
+            Button { navigate(.settings) } label: {
+                AccountAvatar(name: model.displayName ?? model.username, badge: true)
+                    .padding(.trailing, 4).padding(.bottom, 3)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Einstellungen und Konto")
+            .accessibilityLabel("Einstellungen und Konto")
+            .accessibilityIdentifier("settings.open")
+        }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if showRecognition || (showPresets && model.username != nil) {
-                    Button { showPresets = false; showRecognition = false } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Zurück zu Neues Meeting")
-                        .accessibilityIdentifier("navigation.new-meeting")
-                }
-                Text(showRecognition ? "Satzerkennung" : model.username == nil ? "Meeting Bar" : showPresets ? "Einladungsvorlagen" : "Neues Meeting")
-                    .font(.headline)
-                Spacer()
-                if let username = model.username {
-                    Text(model.displayName ?? username)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).help(username)
-                        .accessibilityIdentifier("account.username")
-                }
-                Menu {
-                    if let username = model.username {
-                        Text(username)
-                        Button("Einladungsvorlagen …") { showPresets = true; showRecognition = false }
-                            .accessibilityIdentifier("navigation.invite-presets")
-                        Button("Erneut anmelden …") { Task { await model.signIn() } }
-                            .accessibilityIdentifier("account.sign-in-again")
-                            .disabled(model.busy)
-                        Button("Abmelden") { Task { await model.signOut() } }
-                            .accessibilityIdentifier("account.sign-out")
-                            .disabled(model.busy)
-                    }
-                    Button("Satzerkennung …") { showRecognition = true; showPresets = false }
-                        .accessibilityIdentifier("navigation.recognition")
-                    if let updater {
-                        Button("Nach Updates suchen …") { updater.checkForUpdates(nil) }
-                            .accessibilityIdentifier("settings.check-for-updates")
-                    }
-                    Button("Meeting Bar beenden") { NSApp.terminate(nil) }
-                        .keyboardShortcut("q")
-                        .accessibilityIdentifier("settings.quit")
-                } label: {
-                    Image(systemName: "gearshape").accessibilityLabel("Optionen und Konto")
-                }
-                .menuStyle(.borderlessButton)
-                .accessibilityIdentifier("settings.open")
-                .fixedSize()
-            }
-            if model.username != nil {
-                ZStack(alignment: .topLeading) {
+            header
+            ZStack(alignment: .topLeading) {
+                if model.username != nil {
                     CreatePanel(model: model)
-                        .frame(height: showPresets || showRecognition ? 0 : nil)
+                        .frame(height: page == .meeting ? nil : 0)
                         .clipped()
-                        .opacity(showPresets || showRecognition ? 0 : 1)
-                        .allowsHitTesting(!showPresets && !showRecognition)
-                        .accessibilityHidden(showPresets || showRecognition)
-                        .disabled(showPresets || showRecognition)
-                    if showRecognition {
-                        RecognitionSettings(model: model)
-                    } else if showPresets {
-                        PresetsPanel(model: model)
+                        .opacity(page == .meeting ? 1 : 0)
+                        .allowsHitTesting(page == .meeting)
+                        .accessibilityHidden(page != .meeting)
+                        .disabled(page != .meeting)
+                }
+                if page == .settings {
+                    SettingsPanel(model: model, updater: updater, tab: $tab, confirmingSignOut: $confirmingSignOut)
+                } else if page == .presets, model.username != nil {
+                    PresetsPanel(model: model)
+                } else if model.username == nil {
+                    if model.restoring {
+                        ProgressView("Microsoft-Anmeldung wird geprüft …").controlSize(.small)
+                    } else {
+                        Button("Mit Microsoft anmelden") { Task { await model.signIn() } }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("account.sign-in")
+                            .disabled(model.busy)
                     }
                 }
-            } else if showRecognition {
-                RecognitionSettings(model: model)
-            } else if model.restoring {
-                ProgressView("Checking Microsoft sign-in…").controlSize(.small)
-            } else {
-                Button("Sign in with Microsoft") { Task { await model.signIn() } }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("account.sign-in")
-                    .disabled(model.busy)
             }
-
-            if let notice = model.notice, model.username == nil || showPresets || showRecognition {
-                Text(notice).font(.callout).lineLimit(3).textSelection(.enabled)
+            if let notice = model.notice, model.username == nil || page != .meeting {
+                Text(notice).font(.system(size: 12)).textSelection(.enabled)
                     .accessibilityIdentifier("app.notice")
             }
         }
@@ -311,7 +323,31 @@ private struct MenuPanel: View {
         .padding(16)
         .id(model.accountGeneration)
         .onChange(of: model.accountGeneration) {
-            if model.username == nil { showPresets = false }
+            if model.username == nil && page == .presets { navigate(.meeting) }
         }
+        .onChange(of: model.openCount) { confirmingSignOut = false }
+    }
+
+    private var quitFooter: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button { NSApp.terminate(nil) } label: {
+                HStack {
+                    Label("Beenden", systemImage: "power")
+                    Spacer()
+                    Text("⌘Q").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SettingsActionStyle())
+            .accessibilityIdentifier("settings.quit")
+            .padding(.horizontal, 16).padding(.vertical, 9)
+        }
+        .background(.regularMaterial)
+    }
+
+    private func navigate(_ destination: Page) {
+        confirmingSignOut = false
+        page = destination
     }
 }

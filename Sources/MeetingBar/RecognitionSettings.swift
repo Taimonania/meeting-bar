@@ -92,55 +92,105 @@ struct RecognitionSettings: View {
     @FocusState private var keyFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Circle().fill(model.recognition().provider == nil ? Color.orange : .green).frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(model.recognitionLabel).font(.system(size: 13, weight: .semibold))
+                    .accessibilityIdentifier("recognition.active")
+            }
             Picker("Anbieter", selection: $model.recognitionOptions.preferred) {
                 Text("Automatisch").tag(nil as SentenceProvider?)
-                ForEach(SentenceProvider.allCases, id: \.self) { provider in
-                    Text(provider.label).tag(Optional(provider))
+                Text("Apple").tag(Optional(SentenceProvider.apple))
+                Text("Claude Code").tag(Optional(SentenceProvider.claudeCode))
+                Text("API").tag(Optional(SentenceProvider.anthropic))
+                Text("Einfach").tag(Optional(SentenceProvider.fallback))
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("recognition.provider")
+
+            providerCard(.apple, enabled: $model.recognitionOptions.appleEnabled, id: "recognition.apple.enabled") {
+                Text("Apple Intelligence braucht dieselbe unterstützte Sprache für macOS und Siri.")
+                    .accessibilityIdentifier("recognition.apple.language-hint")
+            }
+            providerCard(.claudeCode, enabled: $model.recognitionOptions.claudeEnabled, id: "recognition.claude.enabled") {
+                if model.recognitionOptions.claudeEnabled {
+                    claudeSettings
+                } else {
+                    Text("Nutzt dein Claude-Abo über das lokale Claude Code.")
                 }
             }
-            .accessibilityIdentifier("recognition.provider")
-            Text(model.recognitionLabel).font(.callout.weight(.medium))
-                .accessibilityIdentifier("recognition.active")
-            Text("Cloud-Anbieter erhalten die Satzzeile und die Namen deiner Vorlagen.")
-                .font(.caption).foregroundStyle(.secondary)
+            providerCard(.anthropic, enabled: $model.recognitionOptions.apiEnabled, id: "recognition.api.enabled") {
+                if model.recognitionOptions.apiEnabled {
+                    apiSettings
+                } else {
+                    Text("Anthropic rechnet die Nutzung über deinen Schlüssel ab.")
+                }
+            }
+            providerCard(.fallback) {
+                Text("Versteht gängige deutsche Sätze lokal.")
+            }
+
+            Text("Cloud-Anbieter erhalten die Satzzeile und die Namen deiner Vorlagen. Popover, CLI und MCP teilen die Anbieterwahl.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Toggle("Apple Intelligence erlauben", isOn: $model.recognitionOptions.appleEnabled)
-                .accessibilityIdentifier("recognition.apple.enabled")
-            Text("Apple Intelligence braucht dieselbe unterstützte Sprache für macOS und Siri.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("recognition.apple.language-hint")
-            Divider()
-            claudeSettings
-            Divider()
-            apiSettings
             if let status {
-                Text(status).font(.caption)
+                Text(status).font(.system(size: 12))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("recognition.test-result")
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 13))
         .task { await model.discoverRecognition() }
         .fileImporter(isPresented: $choosingExecutable, allowedContentTypes: [.item]) { result in
             if let url = try? result.get() { model.recognitionOptions.claudeOverride = url.path }
         }
     }
 
+    private func providerCard<Details: View>(_ provider: SentenceProvider, enabled: Binding<Bool>? = nil,
+                                             id: String = "", @ViewBuilder details: () -> Details) -> some View {
+        let active = model.recognition().provider == provider
+        let available = model.recognition(preferred: provider).provider == provider
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Text(provider.label).font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 0)
+                Text(active ? "Aktiv" : available ? "Bereit" : enabled?.wrappedValue == false ? "Aus" : "Nicht verfügbar")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(.primary.opacity(0.06), in: Capsule())
+                if let enabled {
+                    Toggle(isOn: enabled) { Text("\(provider.label) erlauben") }
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityIdentifier(id)
+                }
+            }
+            details()
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(active ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.08))
+                .allowsHitTesting(false)
+        }
+    }
+
     private var claudeSettings: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("Claude Code erlauben", isOn: $model.recognitionOptions.claudeEnabled)
-                .accessibilityIdentifier("recognition.claude.enabled")
-            Text(model.claudeStatus).font(.callout).foregroundStyle(.secondary)
+            Text(model.claudeStatus).font(.system(size: 11)).foregroundStyle(.secondary)
                 .accessibilityIdentifier("recognition.claude.status")
             if let path = model.claudeExecutable?.path ?? model.recognitionOptions.claudeOverride {
-                Text(path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
                     .lineLimit(2).accessibilityIdentifier("recognition.claude.path")
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button("Datei auswählen …") { choosingExecutable = true }
                     .accessibilityIdentifier("recognition.claude.choose")
                 if model.recognitionOptions.claudeOverride != nil {
@@ -148,7 +198,7 @@ struct RecognitionSettings: View {
                         .accessibilityIdentifier("recognition.claude.reset")
                 }
             }
-            .buttonStyle(.link)
+            .buttonStyle(SettingsActionStyle())
             HStack {
                 modelPicker($model.recognitionOptions.claudeModel, id: "recognition.claude.model")
                 Spacer()
@@ -159,17 +209,14 @@ struct RecognitionSettings: View {
 
     private var apiSettings: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Toggle("Anthropic API erlauben", isOn: $model.recognitionOptions.apiEnabled)
-                .accessibilityIdentifier("recognition.api.enabled")
-            Text("Anthropic rechnet die Nutzung über deinen Schlüssel ab.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("Anthropic rechnet die Nutzung über deinen Schlüssel ab. Der Schlüssel liegt im Schlüsselbund.")
             SecureField(model.hasAnthropicKey ? "Neuen Anthropic API-Schlüssel eingeben" : "Anthropic API-Schlüssel (optional)", text: $key)
                 .textFieldStyle(.plain)
                 .focused($keyFocused)
                 .padding(9)
                 .modifier(InputSurface(focused: keyFocused))
                 .accessibilityIdentifier("recognition.api-key")
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button("Schlüssel speichern") {
                     updateKey { try RecognitionPreferences.saveKey(key.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 }
@@ -180,7 +227,7 @@ struct RecognitionSettings: View {
                         .accessibilityIdentifier("recognition.remove-key")
                 }
             }
-            .buttonStyle(.link)
+            .buttonStyle(SettingsActionStyle())
 
             HStack {
                 modelPicker($model.recognitionOptions.apiModel, id: "recognition.api.model")
@@ -194,6 +241,7 @@ struct RecognitionSettings: View {
         Picker("Modell", selection: selection) {
             ForEach(ClaudeRecognitionModel.allCases, id: \.self) { model in Text(model.label).tag(model) }
         }
+        .pickerStyle(.segmented)
         .fixedSize()
         .accessibilityIdentifier(id)
     }
@@ -217,9 +265,9 @@ struct RecognitionSettings: View {
                 } catch { status = error.localizedDescription }
             }
         }
-        .buttonStyle(.link)
+        .buttonStyle(SettingsActionStyle())
         .accessibilityIdentifier(id)
-        .disabled(runningTest != nil || model.recognition(preferred: provider).provider == nil)
+        .disabled(runningTest != nil || model.recognition(preferred: provider).provider != provider)
     }
 
     private func updateKey(_ update: () throws -> Void) {

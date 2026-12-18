@@ -142,7 +142,13 @@ private func resolutionChecks() async throws -> Int {
         _ = try await context.resolve(invalid, presets: presets) { _ in [] }
         throw SentenceFailure(description: "Invalid generated date")
     } catch is MeetingError {}
-    return 10
+    var recordingOverride = resolved
+    recordingOverride.recording = true
+    let withRecording = recordingOverride.sentence(using: context, recordingDefault: false)
+    try expect(try context.fallback(withRecording).recording == true, detail: "The recording stamp overrides the app default in canonical text.")
+    try expect(!recordingOverride.sentence(using: context).contains("Aufzeichnung an"),
+               detail: "The original canonical form remains available for the recording-on default.")
+    return 12
 }
 
 func inviteSuggestionChecks() throws -> Int {
