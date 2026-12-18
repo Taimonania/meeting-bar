@@ -1,6 +1,6 @@
 ---
-name: meeting-bar-ui-check
-description: Verify Meeting Bar changes to the macOS popover, sign-in state, people search, meeting creation, or invite presets on the nelf Mac mini.
+name: meeting-creator-ui-check
+description: Verify MeetingCreator changes to the macOS popover, sign-in state, people search, meeting creation, or invite presets on the nelf Mac mini.
 ---
 
 ## Run on nelf
@@ -9,7 +9,7 @@ Use a clean checkout of the PR head on nelf (`ssh nelf@100.108.201.75`). Leave o
 
 ## Read the result
 
-- **Accessibility flows passed** means Peekaboo checked fixture search and attendee chips, meeting creation, preset save and delete, and sign-in. It sends app-scoped Accessibility actions through Peekaboo.app to the test process. All screenshot pixels come from Meeting Bar itself.
+- **Accessibility flows passed** means Peekaboo checked fixture search and attendee chips, meeting creation, preset save and delete, and sign-in. It sends app-scoped Accessibility actions through Peekaboo.app to the test process. All screenshot pixels come from MeetingCreator itself.
 - **App-rendered screenshots only** means the run captured New meeting, Invite presets, and signed out. The Accessibility flow remains unverified. Read `bridge.json` and `permissions.json` in the printed evidence directory. Re-run with `--require-ax` when the Peekaboo.app bridge has Accessibility and nelf's GUI session is available. Screen Recording is optional.
 - An interaction failure exits nonzero and keeps the logs and any available failure screenshot. Check that the Accessibility identifier still belongs to the same action before updating a selector.
 

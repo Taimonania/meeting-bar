@@ -3,21 +3,23 @@ import Foundation
 import MeetingCore
 
 @main
-struct MeetingBarEntry {
+struct MeetingCreatorEntry {
     @MainActor
     static func main() {
         let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
         if arguments.first == "--ui-test" {
             do {
-                try MeetingBarApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
+                try MeetingCreatorApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
             } catch {
                 FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
                 exit(EXIT_FAILURE)
             }
             return
         }
+        do { try ApplicationMigration.prepare() }
+        catch { NSLog("Could not migrate Meeting Bar data: %@", error.localizedDescription) }
         guard !arguments.isEmpty else {
-            MeetingBarApp.main()
+            MeetingCreatorApp.main()
             return
         }
         Task { @MainActor in
@@ -36,7 +38,7 @@ struct MeetingBarEntry {
 @MainActor
 enum Commands {
     static let help = """
-    Meeting Bar
+    MeetingCreator
       create --title TEXT --start TIME [--duration MINUTES] [--attendee NAME_OR_EMAIL]... [--preset NAME]... [--record-automatically true|false]
       create --sentence TEXT [--record-automatically true|false]
       search NAME
@@ -46,7 +48,7 @@ enum Commands {
     TIME accepts HH:mm today, tomorrow HH:mm, yyyy-MM-dd HH:mm, or ISO 8601 with an offset.
     Automatic recording and transcription default to on. Use --record-automatically false to opt out.
     Legacy --record-video and --record-transcript options are accepted in v0.1.4. Either false opts out.
-    Sign in from the Meeting Bar menu before making Graph calls.
+    Sign in from the MeetingCreator menu before making Graph calls.
     """
 
     static func run(_ arguments: [String]) async throws {

@@ -292,6 +292,38 @@ private func recoversOnlyUnambiguousAccountsUnlessSignedOut() throws {
     try expect(CachedAccountSelection.recover([first], disabled: true) == nil)
 }
 
+private func migratesLegacyPresetsAndSettingsOnce() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appending(path: UUID().uuidString)
+    let legacy = directory.appending(path: "Meeting Bar")
+    let current = directory.appending(path: "MeetingCreator")
+    defer { try? files.removeItem(at: directory) }
+
+    let ann = Person(name: "Ann", email: "ann@example.org")
+    let oldPreset = try Preset(name: "Legacy", people: [ann])
+    let legacyStore = LocalStore(account: "timo", base: legacy)
+    let store = LocalStore(account: "timo", base: current)
+    try legacyStore.savePreset(oldPreset)
+    try legacyStore.rememberInvitees([ann])
+    let previousOther = LocalStore(account: "other", base: legacy)
+    let currentOther = LocalStore(account: "other", base: current)
+    let currentPreset = try Preset(name: "Already saved", people: [ann])
+    try previousOther.savePreset(oldPreset)
+    try currentOther.savePreset(currentPreset)
+    let entra = Data("{}".utf8)
+    try entra.write(to: legacy.appending(path: "Entra.json"))
+
+    try LocalStore.migrateLegacyData(from: legacy, to: current)
+    try expect(try store.presets().map(\.name) == [oldPreset.name])
+    try expect(try store.recentInvitees() == [ann])
+    try expect(try currentOther.presets().map(\.name) == [currentPreset.name])
+    try expect(try Data(contentsOf: current.appending(path: "Entra.json")) == entra)
+    try store.deletePreset(oldPreset.id)
+    try LocalStore.migrateLegacyData(from: legacy, to: current)
+    try expect(try store.presets().isEmpty)
+    try expect(try legacyStore.presets().map(\.name) == [oldPreset.name])
+}
+
 @main
 struct MeetingCoreChecks {
     static func main() async throws {
@@ -308,6 +340,7 @@ struct MeetingCoreChecks {
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
         try attendeeSelectionKeepsOverlappingSourcesUntilTheyAreRemoved()
         try removesLegacyDismissalsWithoutChangingPresets()
+        try migratesLegacyPresetsAndSettingsOnce()
         try await createsTeamsEventAndConfirmsRecording()
         try await keepsEventIDOnFailedConfirmationAndSmokeTestDeletes()
         try await retriesRecordingWithoutPostingAnotherEvent()
@@ -321,7 +354,7 @@ struct MeetingCoreChecks {
         let providerCount = try await providerChecks()
         let suggestionCount = try inviteSuggestionChecks()
         let timeCount = try invitationTimeChecks()
-        print("14 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, and \(timeCount) invitation time cases passed.")
+        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, and \(timeCount) invitation time cases passed.")
     }
 }
 

@@ -56,7 +56,7 @@ enum MCP {
                 emit(id: id, result: [
                     "protocolVersion": versions.contains(requested) ? requested : versions[0],
                     "capabilities": ["tools": [String: Any]()],
-                    "serverInfo": ["name": "meeting-bar", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"],
+                    "serverInfo": ["name": "meeting-creator", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"],
                 ])
             case "ping": emit(id: id, result: [:])
             case "tools/list": emit(id: id, result: ["tools": tools])

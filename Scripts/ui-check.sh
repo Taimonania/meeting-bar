@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-repo=Taimonania/meeting-bar
+repo=Taimonania/meeting-creator
 if [[ -n "$pr" ]]; then
     export GH_TOKEN="$(gh auth token --user Taimonania)"
     test -n "$GH_TOKEN"
@@ -36,9 +36,9 @@ fi
 umask 077
 mkdir -p "$PWD/.build/ui-check"
 output=$(mktemp -d "$PWD/.build/ui-check/run.XXXXXX")
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/meeting-bar-ui-check.XXXXXX")
-app="$scratch/Meeting Bar UI Test.app"
-binary="$app/Contents/MacOS/MeetingBar"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/meeting-creator-ui-check.XXXXXX")
+app="$scratch/MeetingCreator UI Test.app"
+binary="$app/Contents/MacOS/meeting-creator"
 pid=
 capture_path="$scratch/popover.png"
 peekaboo=${PEEKABOO_BIN:-/opt/homebrew/bin/peekaboo}
@@ -88,12 +88,12 @@ trap 'exit 143' TERM
 
 echo "Building an ad-hoc fixture app on $(hostname)."
 env -u DEVELOPER_ID_APPLICATION -u MACOS_PROVISIONING_PROFILE -u SPARKLE_FEED_URL -u SPARKLE_PUBLIC_KEY \
-    MEETING_BAR_UI_FIXTURE_BUILD=1 CONFIGURATION=debug UNIVERSAL=0 MEETING_BAR_APP_OUTPUT="$app" \
+    MEETING_CREATOR_UI_FIXTURE_BUILD=1 CONFIGURATION=debug UNIVERSAL=0 MEETING_CREATOR_APP_OUTPUT="$app" \
     ./Scripts/build-app.sh > "$output/build.log" 2>&1 || { cat "$output/build.log" >&2; exit 1; }
 plist="$app/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string com.taimonania.meetingbar.uitest "$plist"
-plutil -replace CFBundleName -string 'Meeting Bar UI Test' "$plist"
-plutil -replace CFBundleDisplayName -string 'Meeting Bar UI Test' "$plist"
+plutil -replace CFBundleIdentifier -string com.taimonania.meetingcreator.uitest "$plist"
+plutil -replace CFBundleName -string 'MeetingCreator UI Test' "$plist"
+plutil -replace CFBundleDisplayName -string 'MeetingCreator UI Test' "$plist"
 plutil -remove CFBundleURLTypes "$plist"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

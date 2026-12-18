@@ -10,7 +10,7 @@ fi
 
 export GH_TOKEN="$(gh auth token --user Taimonania)"
 test -n "$GH_TOKEN"
-repo=Taimonania/meeting-bar
+repo=Taimonania/meeting-creator
 url="https://github.com/$repo.git"
 revision=$(git rev-parse HEAD)
 if [[ "$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid)" != "$revision" ]]; then
@@ -53,7 +53,7 @@ done
 
 body="$scratch/comment.md"
 {
-    printf '## Meeting Bar UI check on nelf\n\n'
+    printf '## MeetingCreator UI check on nelf\n\n'
     cat "$evidence/result.txt"
     printf '\nPR head `%s`.\n' "$revision"
     for image in "${images[@]}"; do

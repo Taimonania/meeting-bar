@@ -1,4 +1,4 @@
-# Meeting Bar v1
+# MeetingCreator v1
 
 Use SwiftUI in an AppKit popover on macOS 14+. SwiftPM builds the executable, and Sparkle 2 handles updates. A single executable handles the app, CLI and MCP stdio. This lets all three use the same MSAL identity and avoids a daemon or an extra runtime.
 
