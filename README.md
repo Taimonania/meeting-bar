@@ -11,6 +11,12 @@ MeetingCreator is a macOS 14+ menu bar app for scheduling Microsoft Teams meetin
 3. Type `Sprint Review morgen 13:30 mit Team Alle ohne Jonas, 45 min`. Create **Team Alle** under **Vorlagen** first, or type the names of people in your directory.
 4. Check the invitation card. Click the time flag to edit the start, end, or duration. Click an empty part of the time band to place the meeting or drag there to draw a new time window. Swipe over the band or use its arrows to see earlier or later hours. Click the recording stamp to change automatic recording and send with the button or **⌘↩**.
 
+## Accounts and people search
+
+Add a Microsoft 365 work or school account in **Einstellungen**. Choose the sender from the **als** menu under the sentence, or end the sentence with `als <account>` and press Return. Use the domain displayed in the menu or the full account address. Check the **Von** line above Send. Your selected recipients, presets, and recent invitees carry over when you switch.
+
+By default, **Personensuche** searches all signed-in directories and shows the source of each result. Choose **Einstellungen → Meetings → Personensuche → Nur Verzeichnis des Absenders** to search only that directory. Invitations always use the selected sender and the chosen email addresses.
+
 ## Sentence recognition
 
 Open your avatar → **Einstellungen** → **Erkennung**. **Automatisch** uses the first enabled, available provider in this order.
@@ -32,7 +38,7 @@ meeting_creator="/Applications/MeetingCreator.app/Contents/MacOS/meeting-creator
 "$meeting_creator" create --sentence "Sprint Review morgen 13:30 mit Team Alle, 45 min"
 ```
 
-Run `"$meeting_creator" --help` for structured arguments. `create` sends invitations. For MCP, open **Einstellungen → CLI & MCP** to copy JSON or Codex configuration. The server name is `meeting-creator`, with the executable above and `mcp` as its sole argument.
+Use `--account <upn>` to choose a sender for one CLI invocation. MCP tools accept the optional `account` field. Directory searches follow the app’s **Personensuche** setting. Run `"$meeting_creator" --help` for structured arguments. `create` sends invitations. For MCP, open **Einstellungen → CLI & MCP** to copy JSON or Codex configuration. The server name is `meeting-creator`, with the executable above and `mcp` as its sole argument.
 
 ## Microsoft 365 administrator approval
 

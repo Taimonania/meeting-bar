@@ -86,6 +86,9 @@ enum RecognitionPreferences {
     }
 
     static func recognition() async -> SentenceRecognition {
+        if Authentication.usesAccountFixture {
+            return SentenceRecognition(preferred: .fallback, claude: nil, apiKey: nil, appleAvailable: false)
+        }
         let options = options
         var claude: URL?
         if options.claudeEnabled, let binary = await SentenceRecognition.findClaude(override: options.claudeOverride),

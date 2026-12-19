@@ -336,6 +336,8 @@ struct MeetingCoreChecks {
             return
         }
         try recoversOnlyUnambiguousAccountsUnlessSignedOut()
+        try await multiAccountChecks()
+        try sharedLocalStoreChecks()
         try parsesLocalTimeAndRejectsMissingHour()
         try resolvesMultiplePresetsCaseInsensitivelyAndDeduplicates()
         try attendeeSelectionKeepsOverlappingSourcesUntilTheyAreRemoved()
@@ -357,7 +359,7 @@ struct MeetingCoreChecks {
         let viewportCount = try timeBandViewportChecks()
         let gestureCount = try timeBandGestureChecks()
         let axisCount = try timeBandAxisChecks()
-        print("15 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, \(timeCount) invitation time cases, \(viewportCount) time band viewport cases, \(gestureCount) time band gesture cases, and \(axisCount) axis layouts passed.")
+        print("17 Meeting Core checks, \(count) sentence cases, \(providerCount) provider cases, \(suggestionCount) suggestion cases, \(timeCount) invitation time cases, \(viewportCount) time band viewport cases, \(gestureCount) time band gesture cases, and \(axisCount) axis layouts passed.")
     }
 }
 

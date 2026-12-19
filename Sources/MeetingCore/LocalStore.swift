@@ -13,6 +13,55 @@ public struct LocalStore: Sendable {
         directory = (base ?? Self.defaultBase).appending(path: hash, directoryHint: .isDirectory)
     }
 
+    private init(directory: URL) {
+        self.directory = directory
+    }
+
+    public static func shared(base: URL? = nil, preferredAccount: String? = nil) throws -> Self {
+        let base = base ?? defaultBase
+        let store = Self(directory: base.appending(path: "global", directoryHint: .isDirectory))
+        let marker = store.directory.appending(path: ".account-data-migrated")
+        let files = FileManager.default
+        if files.fileExists(atPath: marker.path) { return store }
+        try store.withWriteLock {
+            guard !files.fileExists(atPath: marker.path) else { return }
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+            var directories = try files.contentsOfDirectory(at: base, includingPropertiesForKeys: keys)
+                .filter { $0.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            if let preferredAccount {
+                let preferred = Self(account: preferredAccount, base: base).directory.lastPathComponent
+                if let index = directories.firstIndex(where: { $0.lastPathComponent == preferred }) {
+                    let directory = directories.remove(at: index)
+                    directories.insert(directory, at: 0)
+                }
+            }
+            var presets = try store.presets()
+            var recent = try store.recentInvitees()
+            for directory in directories {
+                let properties = try directory.resourceValues(forKeys: Set(keys))
+                guard properties.isDirectory == true, properties.isSymbolicLink != true else { continue }
+                let old = Self(directory: directory)
+                for preset in try old.presets() {
+                    let people = Set(preset.people.map(\.id))
+                    var candidate = preset
+                    var suffix = 2
+                    while let existing = presets.first(where: { $0.id == candidate.id }),
+                          Set(existing.people.map(\.id)) != people {
+                        candidate = try Preset(name: "\(preset.name) (\(suffix))", people: preset.people)
+                        suffix += 1
+                    }
+                    if !presets.contains(where: { $0.id == candidate.id }) { presets.append(candidate) }
+                }
+                recent = Preset.unique(recent + (try old.recentInvitees()))
+            }
+            try store.save(presets.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, as: "presets")
+            try store.save(Array(recent.prefix(50)), as: "recent-invitees")
+            try Data().write(to: marker, options: .atomic)
+        }
+        return store
+    }
+
     public func presets() throws -> [Preset] {
         try read("presets", default: [])
     }

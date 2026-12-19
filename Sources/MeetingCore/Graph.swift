@@ -38,22 +38,28 @@ public struct GraphFailure: LocalizedError, Sendable {
 }
 
 public struct GraphHTTP: Sendable {
-    let token: String
+    private let token: String
+    private let load: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    public init(token: String) { self.token = token }
+    public init(token: String, load: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = {
+        try await URLSession.shared.data(for: $0)
+    }) {
+        self.token = token
+        self.load = load
+    }
 
     public func send(_ input: GraphRequest) async throws -> Data {
         var request = try URLRequest(url: input.url(), timeoutInterval: 30)
         request.httpMethod = input.method
         request.httpBody = input.body
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if input.body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         for (field, value) in input.headers {
             request.setValue(value, forHTTPHeaderField: field)
         }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
         for attempt in 0...2 {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await load(request)
             guard let http = response as? HTTPURLResponse else {
                 throw MeetingError.message("Graph returned an invalid response.")
             }
@@ -178,7 +184,8 @@ public struct MeetingService: Sendable {
         }
     }
 
-    public func resolve(_ terms: [String]) async throws -> [Person] {
+    public func resolve(_ terms: [String], search: (@Sendable (String) async throws -> [Person])? = nil) async throws -> [Person] {
+        let lookup = search ?? self.search
         var people: [Person] = []
         for term in terms {
             let value = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -186,7 +193,7 @@ public struct MeetingService: Sendable {
                 people.append(Person(name: value, email: value))
                 continue
             }
-            let candidates = try await search(value)
+            let candidates = try await lookup(value)
             let exact = candidates.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
             let matches = exact.isEmpty ? candidates : exact
             guard matches.count == 1, let person = matches.first else {

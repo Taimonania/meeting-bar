@@ -11,14 +11,22 @@ struct PeoplePicker: View {
     var initiallyExpanded: Set<String> = []
     @State private var expanded: Set<String> = []
     @State private var query = ""
-    @State private var matches: [Person] = []
+    @State private var matches: [DirectoryMatch] = []
     @State private var matchedTerm: String?
+    @State private var matchedGeneration: Int?
     @State private var searchStatus: String?
     @State private var focused = false
     @State private var focusRequest = 0
     @State private var highlighted = 0
 
+    private struct Search: Equatable {
+        let term: String
+        let generation: Int
+        let scope: DirectoryScope
+    }
+
     var body: some View {
+        let search = Search(term: term, generation: model.accountGeneration, scope: model.directoryScope)
         VStack(alignment: .leading, spacing: 6) {
             ChipFlow {
                 ForEach(selection.chips) { chip in
@@ -85,30 +93,46 @@ struct PeoplePicker: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("\(accessibilityScope).suggestions")
-            } else if let searchStatus {
+            }
+            if let searchStatus {
                 Text(searchStatus).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(accessibilityScope).search-status")
             }
         }
         .onAppear { expanded.formUnion(initiallyExpanded) }
         .onChange(of: query) { highlighted = 0 }
-        .task(id: query) {
+        .task(id: search) {
             matches = []
             matchedTerm = nil
+            matchedGeneration = nil
             searchStatus = nil
-            let term = term
+            let term = search.term
             guard term.count >= 2, !Person.isAddress(term) else { return }
             searchStatus = "Microsoft-Verzeichnis wird durchsucht …"
             do {
                 try await Task.sleep(for: .milliseconds(300))
-                let results = try await model.search(term)
-                guard !Task.isCancelled else { return }
-                matches = results
-                matchedTerm = term
-                searchStatus = results.isEmpty ? "Keine Treffer. Du kannst eine E-Mail-Adresse eingeben." : nil
+                let results = try await model.search(term) { partial in
+                    guard !Task.isCancelled, search.generation == model.accountGeneration, search.scope == model.directoryScope else { return }
+                    show(partial, for: search)
+                }
+                guard !Task.isCancelled, search.generation == model.accountGeneration, search.scope == model.directoryScope else { return }
+                show(results, for: search)
+                if results.matches.isEmpty, results.unavailable.isEmpty {
+                    searchStatus = "Keine Treffer. Du kannst eine E-Mail-Adresse eingeben."
+                }
             } catch {
                 if !Task.isCancelled { searchStatus = Authentication.message(error) }
             }
         }
+    }
+
+    private func show(_ results: DirectoryResults, for search: Search) {
+        let selected = suggestions.indices.contains(highlighted) ? suggestions[highlighted].id : nil
+        matches = results.matches
+        matchedTerm = search.term
+        matchedGeneration = search.generation
+        if let selected, let index = suggestions.firstIndex(where: { $0.id == selected }) { highlighted = index }
+        searchStatus = results.warning
     }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -134,7 +158,7 @@ struct PeoplePicker: View {
             .filter { preset in preset.name.localizedCaseInsensitiveContains(term) &&
                 !selection.chips.contains(where: { $0.id == .preset(preset.id) })
             }.map(InviteChip.preset) : []
-        let people = matchedTerm == term ? matches.filter { !selected.contains($0.id) }.map(InviteChip.person) : []
+        let people = matchedTerm == term && matchedGeneration == model.accountGeneration ? matches.map(\.person).filter { !selected.contains($0.id) }.map(InviteChip.person) : []
         return groups + people
     }
 
@@ -143,6 +167,7 @@ struct PeoplePicker: View {
         let detail: String
         let people: [Person]
         let id: String
+        let sources: String
         switch chip {
         case .person(let person):
             let direct = Person.isAddress(term)
@@ -150,11 +175,13 @@ struct PeoplePicker: View {
             detail = person.email
             people = [person]
             id = direct ? "\(accessibilityScope).add-email" : "\(accessibilityScope).result.\(person.id)"
+            sources = direct ? "" : matches.first { $0.id == person.id }?.origin ?? ""
         case .preset(let preset):
             name = preset.name
             detail = preset.people.count == 1 ? "1 Person" : "\(preset.people.count) Personen"
             people = preset.people
             id = "\(accessibilityScope).result.preset.\(preset.id)"
+            sources = ""
         }
         return Button { add(chip) } label: {
             HStack(spacing: 8) {
@@ -164,6 +191,12 @@ struct PeoplePicker: View {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if !sources.isEmpty {
+                    Text(sources).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(.secondary.opacity(0.10), in: Capsule())
+                        .accessibilityHidden(true)
+                }
                 if selected { Text("↩").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) }
             }
             .padding(.horizontal, 7).padding(.vertical, 4)
@@ -173,6 +206,7 @@ struct PeoplePicker: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(id)
+        .accessibilityValue(sources)
     }
 
     private func submit() {
