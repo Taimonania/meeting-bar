@@ -27,32 +27,48 @@ final class Authentication {
         }
     }
 
-    static var isolatedSpike: Bool {
-        ProcessInfo.processInfo.environment["MEETING_CREATOR_ACCOUNT_SPIKE"] == "1"
+    static var usesAccountFixture: Bool {
+        #if DEBUG
+        AccountFixture.current != nil
+        #else
+        false
+        #endif
     }
 
-    private let cache: MSALAccountCache
+    static var preferences: UserDefaults {
+        #if DEBUG
+        if let fixture = AccountFixture.current { return fixture.defaults }
+        #endif
+        return .standard
+    }
+
+    private let cache: any AccountTokenCache
     private let context: AccountContext
-    private let configuration: Configuration
+    private let store: LocalStore?
     private(set) var displayName: String?
 
-    init() throws {
+    init(readOnlyProbe: Bool = false) throws {
         #if DEBUG
+        if let fixture = AccountFixture.current {
+            cache = fixture
+            context = AccountContext(cache: fixture, defaults: fixture.defaults, clientID: AccountFixture.clientID, tenantID: nil)
+            store = try LocalStore.shared(base: fixture.directory)
+            return
+        }
         _ = Self.configureDiagnostics
         #endif
-        configuration = try Configuration.load()
+        let configuration = try Configuration.load()
         cache = try MSALAccountCache(configuration: configuration)
-        let defaults: UserDefaults
-        if Self.isolatedSpike {
-            guard let isolated = UserDefaults(suiteName: "com.taimonania.meetingcreator.account-spike") else {
-                throw MeetingError.message("Could not open the spike preferences.")
-            }
-            defaults = isolated
-        } else {
-            defaults = .standard
-        }
-        context = AccountContext(cache: cache, defaults: defaults,
+        context = AccountContext(cache: cache, defaults: .standard,
                                  clientID: configuration.clientID, tenantID: configuration.tenantID)
+        let selected = context.selection ?? (try? context.resolve().selection)
+        let legacy = selected.map { "\(configuration.clientID)/\($0.tenantID)/\($0.accountID)" }
+        store = readOnlyProbe ? nil : try LocalStore.shared(preferredAccount: legacy)
+    }
+
+    func globalStore() throws -> LocalStore {
+        guard let store else { throw MeetingError.message("The read-only probe has no local store.") }
+        return store
     }
 
     #if DEBUG
@@ -80,6 +96,8 @@ final class Authentication {
 
     func accounts() throws -> [MeetingAccount] { try cache.allAccounts() }
 
+    func requireCachedAccount(upn: String) throws { _ = try context.resolve(upn: upn) }
+
     func signIn(prompt: AccountPrompt) async throws -> Session {
         try await makeSession(context.add(prompt: prompt))
     }
@@ -93,24 +111,57 @@ final class Authentication {
         return try await makeSession(context.authorize(selected, scopes: MSALAccountCache.scopes, remember: remember))
     }
 
-    private func makeSession(_ token: AccountToken) -> Session {
-        displayName = token.displayName
-        let selection = token.account.selection
+    func directory(upn: String? = nil, sender: MeetingAccount? = nil) throws -> DirectorySearch {
+        let sender = try sender ?? context.resolve(upn: upn)
+        let cached = try accounts()
+        let scope = DirectoryScope.read(from: Self.preferences)
+        let directories = scope == .all ? [sender] + cached.filter { $0.selection != sender.selection } : [sender]
+        return DirectorySearch(accounts: directories, showSources: cached.count > 1, label: { account in
+            if cached.filter({ $0.directoryName == account.directoryName }).count > 1 { return account.username }
+            return account.directoryName
+        }, service: { account in
+            let token = try await self.context.authorize(account, scopes: MSALAccountCache.scopes)
+            return self.graphService(token)
+        })
+    }
+
+    func search(_ query: String, upn: String?) async throws -> [Person] {
+        let directories = try directory(upn: upn)
+        let result = try await directories.lookup(.prefix(query))
+        if result.unavailable.count == directories.accounts.count, let warning = result.warning {
+            throw MeetingError.message(warning)
+        }
+        return result.people
+    }
+
+    private func graphService(_ token: AccountToken) -> MeetingService {
+        #if DEBUG
+        if let fixture = AccountFixture.current {
+            let http = GraphHTTP(token: token.accessToken, load: fixture.graph.load)
+            return MeetingService(send: http.send)
+        }
+        #endif
         let http = GraphHTTP(token: token.accessToken)
-        return Session(service: MeetingService(send: http.send),
-                       store: LocalStore(account: "\(configuration.clientID)/\(selection.tenantID)/\(selection.accountID)"),
-                       username: token.account.username, account: token.account)
+        return MeetingService(send: http.send)
+    }
+
+    private func makeSession(_ token: AccountToken) throws -> Session {
+        displayName = token.displayName
+        return Session(service: graphService(token), store: try globalStore(), username: token.account.username,
+                       account: token.account, directory: try directory(sender: token.account))
     }
 
     // The probe reports outcomes only. It never writes the selection or opens the auth UI.
     func probeAccounts() async throws {
+        guard !Self.usesAccountFixture else { throw MeetingError.message("Run the live probe outside the account fixture.") }
+        _ = try context.resolve()
         let accounts = try accounts()
         let cachedIDs = Set(accounts.map(\.selection.accountID))
         print("MSAL cache: \(cachedIDs.count) account(s), \(Set(accounts.map(\.selection.tenantID)).count) tenant(s)")
         let sso = ASAuthorizationSingleSignOnProvider(identityProvider: URL(string: "https://login.microsoftonline.com/common")!)
         print("Enterprise SSO provider available: \(sso.canPerformAuthorization ? "yes" : "no")")
         do {
-            let deviceIDs = try await cache.deviceAccountIDs()
+            let deviceIDs = try await (cache as? MSALAccountCache)?.deviceAccountIDs() ?? []
             print("Device/SSO enumeration: \(deviceIDs.subtracting(cachedIDs).count) additional account(s) visible")
         } catch { print("Device/SSO enumeration failed: \((error as NSError).code)") }
         for (index, account) in accounts.enumerated() {
@@ -272,6 +323,21 @@ struct Session {
     let store: LocalStore
     let username: String
     let account: MeetingAccount?
+    let directory: DirectorySearch?
+
+    func search(_ input: String) async throws -> [Person] {
+        guard let directory else { return try await service.search(input) }
+        let result = try await directory.lookup(.prefix(input))
+        if result.unavailable.count == directory.accounts.count, let warning = result.warning {
+            throw MeetingError.message(warning)
+        }
+        return result.people
+    }
+
+    func searchNameParts(_ terms: [String]) async throws -> DirectoryResults {
+        guard let directory else { return try await .single(service.searchNameParts(terms)) }
+        return try await directory.lookup(.nameParts(terms))
+    }
 
     func create(_ draft: MeetingDraft) async throws -> CreatedMeeting {
         do {
@@ -294,7 +360,7 @@ struct Session {
             let presets = try store.presets()
             let recognition = await RecognitionPreferences.recognition()
             let (fields, _) = try await recognition.extract(sentence, context: context, presets: presets)
-            let result = try await context.resolve(fields, presets: presets, search: service.search)
+            let result = try await context.resolve(fields, presets: presets, search: search)
             if let issue = result.issues.first {
                 let addresses = issue.candidates.map(\.email).joined(separator: ", ")
                 throw MeetingError.message([issue.message, addresses].filter { !$0.isEmpty }.joined(separator: " "))
@@ -313,7 +379,7 @@ struct Session {
         let recordingMode = RecordingMode(automatic: input.recordAutomatically,
                                           legacyVideo: input.recordVideo, legacyTranscript: input.recordTranscript)
         let presetPeople = try Preset.resolve(input.presets ?? [], in: store.presets())
-        let people = try await service.resolve(input.attendees ?? [])
+        let people = try await service.resolve(input.attendees ?? [], search: search)
         let draft = MeetingDraft(title: title, start: start, duration: input.duration ?? 30,
                                  people: presetPeople + people, recordingMode: recordingMode)
         return try await create(draft)

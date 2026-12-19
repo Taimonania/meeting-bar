@@ -184,7 +184,8 @@ public struct MeetingService: Sendable {
         }
     }
 
-    public func resolve(_ terms: [String]) async throws -> [Person] {
+    public func resolve(_ terms: [String], search: (@Sendable (String) async throws -> [Person])? = nil) async throws -> [Person] {
+        let lookup = search ?? self.search
         var people: [Person] = []
         for term in terms {
             let value = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -192,7 +193,7 @@ public struct MeetingService: Sendable {
                 people.append(Person(name: value, email: value))
                 continue
             }
-            let candidates = try await search(value)
+            let candidates = try await lookup(value)
             let exact = candidates.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
             let matches = exact.isEmpty ? candidates : exact
             guard matches.count == 1, let person = matches.first else {

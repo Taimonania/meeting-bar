@@ -3,11 +3,17 @@ import Foundation
 public struct MeetingAccount: Hashable, Sendable {
     public let selection: CachedAccountSelection
     public let username: String
+    public let organization: String?
 
-    public init(selection: CachedAccountSelection, username: String) {
+    public init(selection: CachedAccountSelection, username: String, organization: String? = nil) {
         self.selection = selection
         self.username = username
+        self.organization = organization
     }
+    public var directoryName: String {
+        organization ?? username.split(separator: "@").last.map(String.init) ?? username
+    }
+
 }
 
 public struct AccountToken: Sendable {

@@ -18,7 +18,7 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
         self.testOptions = testOptions
         self.fixture = fixture
         model = MenuModel(fixture: fixture, signedOut: testOptions?.signedOut == true)
-        if testOptions?.settingsTab != nil { model.page = .settings }
+        if testOptions?.settingsTab != nil && testOptions?.verifyAccounts != true { model.page = .settings }
         else if testOptions?.showPresets == true { model.page = .presets }
         model.confirmingSignOut = testOptions?.confirmSignOut == true
     }
@@ -29,6 +29,11 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
     }
 
     static func main(testOptions: UITestOptions) throws {
+        if testOptions.verifyAccounts {
+            let delegate = MeetingCreatorApp(testOptions: testOptions, fixture: nil)
+            run(delegate)
+            return
+        }
         let fixture = try UITestFixture(filled: testOptions.filled, presetFixture: testOptions.presetFixture,
                                        timeFixture: testOptions.timeFixture)
         let delegate = MeetingCreatorApp(testOptions: testOptions, fixture: fixture)
@@ -42,14 +47,14 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if testOptions == nil && !Authentication.isolatedSpike && ApplicationMigration.renameBundleIfNeeded(resume: { [weak self] in
+        if testOptions == nil && !Authentication.usesAccountFixture && ApplicationMigration.renameBundleIfNeeded(resume: { [weak self] in
             self?.start()
         }) { return }
         start()
     }
 
     private func start() {
-        if testOptions == nil && !Authentication.isolatedSpike {
+        if testOptions == nil && !Authentication.usesAccountFixture {
             do {
                 try LocalStore.removeLegacyDismissals()
             } catch {
@@ -72,9 +77,9 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
             .frame(maxWidth: .infinity, alignment: .center)
         let host = NSHostingController(rootView: panel)
         let size = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
-        if let options = testOptions, options.snapshotOnly || options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs {
+        if let options = testOptions, options.snapshotOnly || options.verifyAccounts || options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs {
             let frame = NSRect(origin: .zero, size: size)
-            let keyboardFixture = options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs
+            let keyboardFixture = options.verifyAccounts || options.verifyEditShortcuts || options.verifyBackNavigation || options.verifyTimeTabs
             let style: NSWindow.StyleMask = keyboardFixture ? [.titled, .nonactivatingPanel] : .borderless
             let backingWindow = FixtureWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
             backingWindow.contentViewController = host
@@ -104,6 +109,18 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
                         try await Task.sleep(for: .milliseconds(150))
                         try await UITestOptions.verifyTimeTabs(in: backingWindow, view: host.view)
                     }
+                    #if DEBUG
+                    if options.verifyAccounts {
+                        try await UITestOptions.verifyAccountFlow(in: backingWindow, view: host.view,
+                            model: model, screenshot: options.screenshot) {
+                            let measured = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
+                            backingWindow.setContentSize(measured)
+                            host.view.frame.size = measured
+                        }
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    #endif
                     if let file = options.screenshot {
                         let measured = host.sizeThatFits(in: CGSize(width: MenuPanel.width, height: CGFloat.greatestFiniteMagnitude))
                         backingWindow.setContentSize(measured)
@@ -134,12 +151,7 @@ final class MeetingCreatorApp: NSObject, NSApplicationDelegate, NSPopoverDelegat
         }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if testOptions == nil && !Authentication.isolatedSpike { statusItem.autosaveName = "MeetingBar" }
-        if Authentication.isolatedSpike {
-            statusItem.button?.title = " Spike"
-            statusItem.button?.imagePosition = .imageLeft
-            statusItem.button?.toolTip = "MeetingCreator · Konten-Spike"
-        }
+        if testOptions == nil && !Authentication.usesAccountFixture { statusItem.autosaveName = "MeetingBar" }
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
         statusItem.button?.image = AppArtwork.statusIcon
@@ -327,27 +339,6 @@ private struct MenuPanel: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("navigation.invite-presets")
             }
-            if !model.accounts.isEmpty {
-                Menu {
-                    ForEach(model.accounts, id: \.selection) { account in
-                        Button {
-                            Task { await model.selectAccount(account) }
-                        } label: {
-                            if account == model.activeAccount {
-                                Label(model.accountLabel(account), systemImage: "checkmark")
-                            } else {
-                                Text(model.accountLabel(account))
-                            }
-                        }
-                    }
-                } label: {
-                    Text(model.activeAccount.map(model.accountLabel) ?? "Konto wählen")
-                        .lineLimit(1)
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .disabled(model.busy || model.restoring)
-            }
             Button { navigate(.settings) } label: {
                 AccountAvatar(name: model.displayName ?? model.username, badge: true)
                     .padding(.trailing, 4).padding(.bottom, 3)
@@ -381,6 +372,9 @@ private struct MenuPanel: View {
                     if model.restoring {
                         ProgressView("Microsoft-Anmeldung wird geprüft …").controlSize(.small)
                     } else {
+                        if !model.accounts.isEmpty {
+                            SenderMenu(model: model) { account in Task { await model.selectAccount(account) } }
+                        }
                         Button("Mit Microsoft anmelden") { Task { await model.signIn() } }
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("account.sign-in")
@@ -395,7 +389,6 @@ private struct MenuPanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .id(model.accountGeneration)
         .onChange(of: model.accountGeneration) {
             if model.username == nil && page == .presets { navigate(.meeting) }
         }

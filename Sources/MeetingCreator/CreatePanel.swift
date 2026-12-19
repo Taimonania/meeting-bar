@@ -9,6 +9,13 @@ struct CreatePanel: View {
         let id = UUID()
         let sentence: String
         let immediate: Bool
+        let preserveRecipients: Bool
+        let generation: Int
+    }
+
+    private struct CalendarRequest: Equatable {
+        let start: Date
+        let accountGeneration: Int
     }
 
     let model: MenuModel
@@ -19,8 +26,9 @@ struct CreatePanel: View {
     @State private var draft: SentenceResolution
     @State private var sentence: String
     @State private var request: ParseRequest?
+    @State private var resolvedSentence: String?
     @State private var parsing = false
-    @State private var suggestedPeople: [Person] = []
+    @State private var suggestedPeople: [DirectoryMatch] = []
     @State private var error: String?
     @State private var showFallbackHint = false
     @State private var calendarError = false
@@ -87,10 +95,19 @@ struct CreatePanel: View {
             if sentence.isEmpty { draft.recording = model.recordNewMeetings }
         }
         .onChange(of: model.recognitionOptions) {
-            if parsing { parse(sentence, immediate: true) }
+            if parsing { editSentence(sentence) }
         }
         .task(id: request?.id) { await interpret(request) }
-        .task(id: week.start) { await loadBusyTimes() }
+        .onChange(of: model.accountGeneration) {
+            if request?.generation != model.accountGeneration {
+                request = nil
+                parsing = false
+            }
+            suggestedPeople = []
+            receipt = nil
+            error = nil
+        }
+        .task(id: CalendarRequest(start: week.start, accountGeneration: model.accountGeneration)) { await loadBusyTimes() }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.created?.eventID)
     }
 
@@ -103,12 +120,12 @@ struct CreatePanel: View {
                     get: { sentence },
                     set: {
                         guard sentence != $0 else { return }
-                        parse($0, immediate: false)
+                        editSentence($0)
                     }
                 ))
                 .textFieldStyle(.plain)
                 .focused($focus, equals: .sentence)
-                .onSubmit { parse(sentence, immediate: true) }
+                .onSubmit { submitSentence() }
                 .accessibilityLabel("Satzzeile")
                 .accessibilityIdentifier("meeting.sentence")
                 if parsing {
@@ -118,6 +135,15 @@ struct CreatePanel: View {
             }
             .padding(10)
             .modifier(InputSurface(focused: focus == .sentence))
+            if model.accounts.count > 1 {
+                SenderMenu(model: model) { account in
+                    Task {
+                        let original = sentence
+                        let text = senderCommand(in: original)?.text ?? original
+                        if await model.selectAccount(account), original == sentence { updateAfterSwitch(text) }
+                    }
+                }
+            }
 
         }
     }
@@ -150,8 +176,9 @@ struct CreatePanel: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Vorgeschlagene Personen").font(.caption).foregroundStyle(.secondary)
                     ChipFlow {
-                        ForEach(suggestedPeople) { person in
-                            personChoice(person) {
+                        ForEach(suggestedPeople) { match in
+                            let person = match.person
+                            personChoice(person, origin: match.origin) {
                                 draft.selection.add(.person(person))
                                 rewrite()
                             }
@@ -225,7 +252,7 @@ struct CreatePanel: View {
         let people = draft.selection.people
         return VStack(alignment: .leading, spacing: 5) {
             if let account = model.activeAccount {
-                Label(model.accountLabel(account), systemImage: "person.crop.circle")
+                Label("Von \(model.accountLabel(account))", systemImage: "person.crop.circle")
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("meeting.summary.sender")
             }
@@ -337,13 +364,14 @@ struct CreatePanel: View {
         pendingNotice
     }
 
-    private func personChoice(_ person: Person, action: @escaping () -> Void) -> some View {
+    private func personChoice(_ person: Person, origin: String = "", action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 InviteAvatars(people: [person])
                 VStack(alignment: .leading, spacing: 0) {
                     Text(person.name).fontWeight(.medium)
                     Text(person.email).font(.caption2).foregroundStyle(.secondary)
+                    if !origin.isEmpty { Text(origin).font(.caption2).foregroundStyle(.secondary) }
                 }
                 .lineLimit(1)
             }
@@ -377,7 +405,7 @@ struct CreatePanel: View {
 
     private var sendButton: some View {
         InvitationActionButton(label: model.busy ? "Wird gesendet …" : sendLabel, shortcut: .return, hint: "⌘↩",
-                               unavailable: missingRequirement != nil || model.busy, action: send)
+                               unavailable: missingRequirement != nil || model.busy || senderCommand(in: sentence) != nil, action: send)
             .accessibilityIdentifier("meeting.create")
     }
 
@@ -390,6 +418,7 @@ struct CreatePanel: View {
     }
 
     private var missingRequirement: String? {
+        if senderCommand(in: sentence) != nil { return "Kontowechsel mit Return bestätigen." }
         if parsing { return "Satz wird verstanden …" }
         if model.pending != nil { return "Bestätige die Aufzeichnung des letzten Meetings." }
         if error != nil { return "Prüfe die Satzzeile." }
@@ -504,6 +533,7 @@ struct CreatePanel: View {
         showFallbackHint = false
         timeError = nil
         sentence = draft.sentence(using: context, recordingDefault: model.recordNewMeetings)
+        resolvedSentence = sentence
     }
 
     private func chooseDay(_ day: Date) {
@@ -547,7 +577,55 @@ struct CreatePanel: View {
         return time.display(field)
     }
 
-    private func parse(_ text: String, immediate: Bool) {
+    private func senderCommand(in text: String) -> (text: String, alias: String)? {
+        guard model.accounts.count > 1 else { return nil }
+        if text.lowercased().hasPrefix("als ") {
+            return ("", String(text.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard let range = text.range(of: " als ", options: [.caseInsensitive, .backwards]) else { return nil }
+        return (String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines),
+                String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func editSentence(_ text: String) {
+        guard senderCommand(in: text) == nil else {
+            sentence = text
+            request = nil
+            parsing = false
+            error = nil
+            suggestedPeople = []
+            model.created = nil
+            return
+        }
+        parse(text, immediate: false)
+    }
+
+    private func submitSentence() {
+        guard !model.busy else { return }
+        guard let command = senderCommand(in: sentence) else {
+            parse(sentence, immediate: true)
+            return
+        }
+        do {
+            let account = try model.accountMatching(command.alias)
+            let submitted = sentence
+            Task {
+                guard await model.selectAccount(account), submitted == sentence else { return }
+                updateAfterSwitch(command.text)
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func updateAfterSwitch(_ text: String) {
+        if text.isEmpty || resolvedSentence == text {
+            sentence = resolvedSentence ?? text
+            error = nil
+        } else {
+            parse(text, immediate: true, preserveRecipients: true)
+        }
+    }
+
+    private func parse(_ text: String, immediate: Bool, preserveRecipients: Bool = false) {
         sentence = text
         model.created = nil
         model.notice = nil
@@ -555,7 +633,7 @@ struct CreatePanel: View {
         showFallbackHint = false
         suggestedPeople = []
         parsing = true
-        request = ParseRequest(sentence: text, immediate: immediate)
+        request = ParseRequest(sentence: text, immediate: immediate, preserveRecipients: preserveRecipients, generation: model.accountGeneration)
     }
 
     private func interpret(_ request: ParseRequest?) async {
@@ -578,9 +656,10 @@ struct CreatePanel: View {
             let recognition = model.recognition()
             let (fields, provider) = try await recognition.extract(input, context: context, presets: presets)
             try Task.checkCancellation()
-            let previouslySelected = draft.selection.people
+            let previousSelection = draft.selection
+            let previouslySelected = previousSelection.people
             let session = try await model.sentenceSession()
-            var resolved = try await context.resolve(fields, presets: presets, search: session.service.search)
+            var resolved = try await context.resolve(fields, presets: presets, search: session.search)
             for person in previouslySelected {
                 if resolved.selection.chips.contains(where: {
                     if case .person(let picked) = $0 { return picked.id == person.id && picked.name == picked.email }
@@ -590,6 +669,18 @@ struct CreatePanel: View {
                     resolved.selection.add(.person(person))
                 }
             }
+            if request.preserveRecipients {
+                var combined = previousSelection
+                for chip in resolved.selection.chips {
+                    combined.add(chip)
+                    if case .preset(let preset) = chip {
+                        for person in preset.people where resolved.selection.isExcluded(person) {
+                            combined.setExcluded(person, true)
+                        }
+                    }
+                }
+                resolved.selection = combined
+            }
             try Task.checkCancellation()
             guard self.request?.id == request.id else { return }
             try InvitationTime(start: resolved.minutes, duration: resolved.duration).checkCalendarDay(resolved.day, using: context)
@@ -598,6 +689,7 @@ struct CreatePanel: View {
                 fields.exclusions.isEmpty && fields.recording == nil
             resolved.recording = resolved.recording ?? model.recordNewMeetings
             draft = resolved
+            resolvedSentence = input
             timeError = nil
             weekDay = resolved.day
             error = nil
@@ -605,9 +697,12 @@ struct CreatePanel: View {
             let lookup = InviteSuggestions(sentence: input, recognized: fields, presets: presets)
             guard !lookup.terms.isEmpty else { return }
             let local = (try? session.store.recentInvitees()) ?? []
-            let directory = (try? await session.service.searchNameParts(lookup.terms)) ?? []
+            let directory = try? await session.searchNameParts(lookup.terms)
             guard !Task.isCancelled, self.request?.id == request.id else { return }
-            suggestedPeople = lookup.people(in: directory + local + presets.flatMap(\.people), excluding: draft.selection)
+            let candidates = (directory?.people ?? []) + local + presets.flatMap(\.people)
+            suggestedPeople = lookup.people(in: candidates, excluding: draft.selection).map { person in
+                directory?.matches.first(where: { $0.id == person.id }) ?? DirectoryMatch(person: person, sources: [])
+            }
         } catch {
             if !Task.isCancelled, self.request?.id == request.id {
                 self.error = error.localizedDescription
@@ -619,19 +714,20 @@ struct CreatePanel: View {
 
     private func loadBusyTimes() async {
         let week = week
+        let generation = model.accountGeneration
         busyTimes = model.filledFixture ? UITestFixture.busyTimes(in: week) : []
         calendarError = false
         do {
             let events = try await model.busyTimes(in: week)
-            guard !Task.isCancelled, self.week == week else { return }
+            guard !Task.isCancelled, self.week == week, generation == model.accountGeneration else { return }
             busyTimes = events
         } catch {
-            if !Task.isCancelled, self.week == week { calendarError = true }
+            if !Task.isCancelled, self.week == week, generation == model.accountGeneration { calendarError = true }
         }
     }
 
     private func send() {
-        guard missingRequirement == nil, !model.busy, let minutes = draft.minutes,
+        guard missingRequirement == nil, !model.busy, senderCommand(in: sentence) == nil, let minutes = draft.minutes,
               let start = try? context.start(day: draft.day, minutes: minutes) else { return }
         let outgoing = MeetingDraft(title: draft.title, start: start, duration: draft.duration,
                                     people: draft.selection.people, recordingMode: draft.recording == false ? .off : .videoAndTranscript)
@@ -659,6 +755,38 @@ struct CreatePanel: View {
                 focus = .sentence
             }
         }
+    }
+}
+
+struct SenderMenu: View {
+    let model: MenuModel
+    let choose: (MeetingAccount) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(model.accounts, id: \.selection) { account in
+                Button { choose(account) } label: {
+                    if account.selection == model.activeAccount?.selection {
+                        Label(model.accountLabel(account), systemImage: "checkmark")
+                    } else {
+                        Text(model.accountLabel(account))
+                    }
+                }
+            }
+        } label: {
+            if let account = model.activeAccount {
+                Label("als \(model.accountAlias(account))", systemImage: "person.crop.circle")
+                    .lineLimit(1)
+            } else {
+                Text("Absender wählen")
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: false, vertical: true)
+        .font(.system(size: 12, weight: .semibold))
+        .disabled(model.busy || model.restoring)
+        .help("Konto wählen oder den Satz mit „als <Konto>“ abschließen und Return drücken.")
+        .accessibilityIdentifier("meeting.sender-picker")
     }
 }
 

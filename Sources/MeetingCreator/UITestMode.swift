@@ -38,11 +38,13 @@ struct UITestOptions {
     var settingsTab: SettingsTab?
     var confirmSignOut = false
     var snapshotOnly = false
+    var verifyAccounts = false
     var verifyTimeTabs = false
     var verifyEditShortcuts = false
     var verifyBackNavigation = false
     var screenshot: URL?
 
+    @MainActor
     init(arguments: ArraySlice<String>) throws {
         var arguments = arguments
         while let option = arguments.popFirst() {
@@ -54,6 +56,12 @@ struct UITestOptions {
                 timeFixture = fixture
                 filled = true
                 showPresets = false
+            #if DEBUG
+            case "--ui-test-accounts":
+                guard Authentication.usesAccountFixture else { throw MeetingError.message("The account UI test requires --account-fixture.") }
+                verifyAccounts = true
+                settingsTab = .meetings
+            #endif
             case "--ui-test-time-tabs":
                 verifyTimeTabs = true
                 filled = true
@@ -465,7 +473,7 @@ struct UITestFixture {
         }
         let graph = FixtureGraph()
         let service = MeetingService(send: { try await graph.send($0) }, pause: { _ in })
-        session = Session(service: service, store: store, username: "fixture@example.invalid", account: nil)
+        session = Session(service: service, store: store, username: "fixture@example.invalid", account: nil, directory: nil)
     }
 }
 

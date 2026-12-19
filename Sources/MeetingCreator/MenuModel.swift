@@ -21,6 +21,11 @@ final class MenuModel {
     var notice: String?
     var created: CreatedMeeting?
     var pending: RecordingPending?
+    var directoryScope = DirectoryScope.all {
+        didSet {
+            if fixture == nil { Authentication.preferences.set(directoryScope.rawValue, forKey: DirectoryScope.key) }
+        }
+    }
     var busy = false
     private(set) var accountGeneration = 0
     private var auth: Authentication?
@@ -28,22 +33,22 @@ final class MenuModel {
     private static let recordingDefaultKey = "RecordNewMeetings"
     var recordNewMeetings = true {
         didSet {
-            if fixture == nil { UserDefaults.standard.set(recordNewMeetings, forKey: Self.recordingDefaultKey) }
+            if !isFixture { UserDefaults.standard.set(recordNewMeetings, forKey: Self.recordingDefaultKey) }
         }
     }
     private static let timeBandStartKey = "TimeBandStart"
     private static let timeBandHoursKey = "TimeBandHours"
     var timeBandViewport = TimeBandViewport.standard {
         didSet {
-            guard fixture == nil else { return }
+            guard !isFixture else { return }
             UserDefaults.standard.set(timeBandViewport.start, forKey: Self.timeBandStartKey)
             UserDefaults.standard.set(timeBandViewport.hours, forKey: Self.timeBandHoursKey)
         }
     }
-    var isFixture: Bool { fixture != nil }
+    var isFixture: Bool { fixture != nil || Authentication.usesAccountFixture }
     var recognitionOptions = RecognitionOptions() {
         didSet {
-            guard fixture == nil else { return }
+            guard !isFixture else { return }
             RecognitionPreferences.options = recognitionOptions
             if recognitionOptions.claudeEnabled { showClaudeOffer = false }
             if oldValue.claudeEnabled != recognitionOptions.claudeEnabled ||
@@ -68,7 +73,7 @@ final class MenuModel {
     }
 
     func recognition(preferred: SentenceProvider? = nil) -> SentenceRecognition {
-        if fixture != nil {
+        if isFixture {
             return SentenceRecognition(preferred: preferred ?? recognitionOptions.preferred, claude: nil, apiKey: nil,
                                        appleAvailable: false)
         }
@@ -96,7 +101,7 @@ final class MenuModel {
     }
 
     func discoverRecognition() async {
-        guard fixture == nil else { return }
+        guard !isFixture else { return }
         let override = recognitionOptions.claudeOverride
         let enabled = recognitionOptions.claudeEnabled
         let executable = await SentenceRecognition.findClaude(override: override)
@@ -112,7 +117,7 @@ final class MenuModel {
     func markClaudeOfferSeen() { RecognitionPreferences.showedClaudeOffer = true }
 
     func refreshAnthropicKey() throws {
-        guard fixture == nil else { return }
+        guard !isFixture else { return }
         anthropicKey = try RecognitionPreferences.readKey()
     }
 
@@ -133,13 +138,16 @@ final class MenuModel {
             }
             return
         }
-        recordNewMeetings = UserDefaults.standard.object(forKey: Self.recordingDefaultKey) as? Bool ?? true
-        let defaults = UserDefaults.standard
-        timeBandViewport = TimeBandViewport(start: defaults.object(forKey: Self.timeBandStartKey) as? Int ?? TimeBandViewport.standard.start,
-                                            hours: defaults.object(forKey: Self.timeBandHoursKey) as? Int ?? TimeBandViewport.standard.hours)
-        recognitionOptions = RecognitionPreferences.options
-        try? refreshAnthropicKey()
-        discoverInBackground()
+        directoryScope = DirectoryScope.read(from: Authentication.preferences)
+        if !isFixture {
+            recordNewMeetings = UserDefaults.standard.object(forKey: Self.recordingDefaultKey) as? Bool ?? true
+            let defaults = UserDefaults.standard
+            timeBandViewport = TimeBandViewport(start: defaults.object(forKey: Self.timeBandStartKey) as? Int ?? TimeBandViewport.standard.start,
+                                                hours: defaults.object(forKey: Self.timeBandHoursKey) as? Int ?? TimeBandViewport.standard.hours)
+            recognitionOptions = RecognitionPreferences.options
+            try? refreshAnthropicKey()
+            discoverInBackground()
+        }
         do {
             auth = try Authentication()
         } catch { notice = Authentication.message(error) }
@@ -153,16 +161,16 @@ final class MenuModel {
         do {
             accounts = try auth?.accounts() ?? []
             guard let auth else { return }
+            presets = try auth.globalStore().presets()
             let authenticated = try await auth.session(remember: true)
-            try apply(authenticated)
+            apply(authenticated)
         } catch { /* Leave the account picker and sign-in available. */ }
     }
 
-    private func apply(_ authenticated: Session) throws {
+    private func apply(_ authenticated: Session) {
         activeAccount = authenticated.account
         username = authenticated.username
         displayName = auth?.displayName
-        presets = try authenticated.store.presets()
     }
 
     private func session() async throws -> Session {
@@ -173,22 +181,10 @@ final class MenuModel {
         }
         guard let auth, let activeAccount else { throw MeetingError.message("Choose a Microsoft account first.") }
         let current = accountGeneration
-        do {
-            let authenticated = try await auth.session(account: activeAccount)
-            guard current == accountGeneration else { throw CancellationError() }
-            try Task.checkCancellation()
-            return authenticated
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            if current == accountGeneration {
-                username = nil
-                displayName = nil
-                self.activeAccount = nil
-                resetAccountState()
-            }
-            throw error
-        }
+        let authenticated = try await auth.session(account: activeAccount)
+        guard current == accountGeneration else { throw CancellationError() }
+        try Task.checkCancellation()
+        return authenticated
     }
 
     func signIn(prompt: AccountPrompt? = nil) async {
@@ -204,19 +200,22 @@ final class MenuModel {
             guard let auth else { return }
             let authenticated = try await auth.signIn(prompt: prompt ?? (accounts.isEmpty ? .standard : .selectAccount))
             resetAccountState()
-            try apply(authenticated)
+            apply(authenticated)
             accounts = try auth.accounts()
+            presets = try auth.globalStore().presets()
         }
     }
 
-    func selectAccount(_ account: MeetingAccount) async {
-        guard account != activeAccount else { return }
+    @discardableResult
+    func selectAccount(_ account: MeetingAccount) async -> Bool {
+        guard account != activeAccount else { return true }
         await action {
             guard let auth else { return }
             let authenticated = try await auth.session(account: account, remember: true)
             resetAccountState()
-            try apply(authenticated)
+            apply(authenticated)
         }
+        return activeAccount?.selection == account.selection
     }
 
     func signOut(_ account: MeetingAccount? = nil) async {
@@ -234,22 +233,40 @@ final class MenuModel {
     }
 
     func accountLabel(_ account: MeetingAccount) -> String {
-        if accounts.filter({ $0.username == account.username }).count > 1 {
+        if accounts.filter({ $0.username.caseInsensitiveCompare(account.username) == .orderedSame }).count > 1 {
             return "\(account.username) · \(account.selection.tenantID.uuidString.prefix(8))"
         }
         return account.username
     }
 
+    func accountAlias(_ account: MeetingAccount) -> String {
+        account.directoryName
+    }
+
+    func accountMatching(_ alias: String) throws -> MeetingAccount {
+        // A complete, unique alias is required before a sentence can change the sender.
+        let matches = accounts.filter { account in
+            [accountAlias(account), account.username, accountLabel(account)]
+                .contains { $0.caseInsensitiveCompare(alias) == .orderedSame }
+        }
+        guard matches.count == 1, let match = matches.first else {
+            throw MeetingError.message(matches.isEmpty ? "Konto nicht gefunden. Wähle den Absender im Menü."
+                                       : "Kontoname ist mehrdeutig. Wähle den Absender im Menü.")
+        }
+        return match
+    }
+
     private func resetAccountState() {
         accountGeneration += 1
         confirmingSignOut = false
-        presets = []
         created = nil
         pending = nil
     }
 
-    func search(_ query: String) async throws -> [Person] {
-        try await session().service.search(query)
+    func search(_ query: String, progress: @MainActor @Sendable (DirectoryResults) -> Void = { _ in }) async throws -> DirectoryResults {
+        if let fixture { return try await .single(fixture.session.service.search(query)) }
+        guard let auth, let activeAccount else { throw MeetingError.message("Wähle ein Absenderkonto.") }
+        return try await auth.directory(sender: activeAccount).lookup(.prefix(query), progress: progress)
     }
 
     func sentenceSession() async throws -> Session {
@@ -282,7 +299,7 @@ final class MenuModel {
 
     func savePreset(_ preset: Preset, replacing id: String?) async {
         await action {
-            let store = try await session().store
+            let store = try localStore()
             try store.savePreset(preset, replacing: id)
             presets = try store.presets()
         }
@@ -290,10 +307,16 @@ final class MenuModel {
 
     func deletePreset(_ preset: Preset) async {
         await action {
-            let store = try await session().store
+            let store = try localStore()
             try store.deletePreset(preset.id)
             presets = try store.presets()
         }
+    }
+
+    private func localStore() throws -> LocalStore {
+        if let fixture { return fixture.session.store }
+        guard let auth else { throw MeetingError.message("MeetingCreator needs its Entra configuration.") }
+        return try auth.globalStore()
     }
 
     private func action(_ work: () async throws -> Void) async {

@@ -6,7 +6,7 @@ enum MCP {
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
     private static let tools: [[String: Any]] = [
         tool("search_people", "Find organization directory users before inviting them.", ["query": text, "account": accountProperty], ["query"]),
-        tool("list_presets", "List your local invite presets and their members.", ["account": accountProperty], []),
+        tool("list_presets", "List shared local invite presets and their members.", ["account": accountProperty], []),
         tool("create_meeting", "Create a Teams calendar event, send invitations and verify the requested recording settings.",
              ["sentence": ["type": "string", "description": "German meeting sentence. Use instead of title, start, duration, attendees and presets."],
               "account": accountProperty, "title": text, "start": [
@@ -90,9 +90,10 @@ enum MCP {
         switch name {
         case "search_people":
             let query = try argument("query", from: args)
-            data = try await Commands.json(authentication.session(upn: account).service.search(query))
+            data = try await Commands.json(authentication.search(query, upn: account))
         case "list_presets":
-            data = try await Commands.json(authentication.session(upn: account).store.presets())
+            if let account { try authentication.requireCachedAccount(upn: account) }
+            data = try Commands.json(authentication.globalStore().presets())
         case "create_meeting":
             let input = try JSONDecoder().decode(CreateInput.self, from: JSONSerialization.data(withJSONObject: args))
             let result = try await authentication.session(upn: account).create(input)

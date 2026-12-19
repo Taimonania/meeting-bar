@@ -6,7 +6,19 @@ import MeetingCore
 struct MeetingCreatorEntry {
     @MainActor
     static func main() {
-        let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+        var arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+        #if DEBUG
+        if arguments.first == "--account-fixture" {
+            do {
+                guard arguments.count >= 3 else { throw MeetingError.message("Provide a fixture directory and command.") }
+                AccountFixture.current = try AccountFixture(directory: URL(fileURLWithPath: arguments[1], isDirectory: true))
+                arguments.removeFirst(2)
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(EXIT_FAILURE)
+            }
+        }
+        #endif
         if arguments.first == "--ui-test" {
             do {
                 try MeetingCreatorApp.main(testOptions: UITestOptions(arguments: arguments.dropFirst()))
@@ -20,7 +32,7 @@ struct MeetingCreatorEntry {
             Task { @MainActor in
                 do {
                     try Commands.require(Array(arguments.dropFirst()), count: 0)
-                    try await Authentication().probeAccounts()
+                    try await Authentication(readOnlyProbe: true).probeAccounts()
                     exit(EXIT_SUCCESS)
                 } catch {
                     FileHandle.standardError.write(Data("Account probe failed (\((error as NSError).code)).\n".utf8))
@@ -29,7 +41,7 @@ struct MeetingCreatorEntry {
             }
             dispatchMain()
         }
-        if !Authentication.isolatedSpike {
+        if !Authentication.usesAccountFixture {
             do { try ApplicationMigration.prepare() }
             catch { NSLog("Could not migrate Meeting Bar data: %@", error.localizedDescription) }
         }
@@ -82,10 +94,12 @@ enum Commands {
             try output(result)
         case "search":
             try require(positional, count: 1)
-            try await output(Authentication().session(upn: account).service.search(positional[0]))
+            try await output(Authentication().search(positional[0], upn: account))
         case "presets":
             try require(positional, count: 0)
-            try await output(Authentication().session(upn: account).store.presets())
+            let authentication = try Authentication()
+            if let account { try authentication.requireCachedAccount(upn: account) }
+            try output(authentication.globalStore().presets())
         case "smoke-test":
             try require(positional, count: 1)
             let session = try await Authentication().session(upn: account)

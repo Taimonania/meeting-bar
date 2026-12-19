@@ -135,6 +135,13 @@ struct SettingsPanel: View {
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("settings.record-default")
                     Divider()
+                    Picker("Personensuche", selection: $model.directoryScope) {
+                        ForEach(DirectoryScope.allCases, id: \.self) { scope in
+                            Text(scope.label).tag(scope)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.directory-scope")
+                    Divider()
                     timeBandSettings
                 case .updates:
                     UpdateSettings(updater: updater, fixture: model.isFixture)
